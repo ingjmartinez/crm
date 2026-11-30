@@ -30,7 +30,7 @@ class DiaEnCursoEncargados
         $hoy = CarbonImmutable::today();
         $anterior = $hoy->subDays(7);
         $lecturas = BiVentaHora::query()->whereIn('fecha', [$hoy->toDateString(), $anterior->toDateString()])
-            ->whereBetween('hora', [6, 22])->orderBy('hora')->get(['fecha', 'hora', 'productos_terminales', 'capturado_en']);
+            ->whereBetween('hora', [6, 22])->orderBy('fecha')->orderBy('hora')->get(['fecha', 'hora', 'productos_terminales', 'capturado_en']);
         $actuales = $this->lecturas($lecturas->filter(fn (BiVentaHora $lectura): bool => $lectura->fecha->toDateString() === $hoy->toDateString()), $porTerminal);
         $previas = $this->lecturas($lecturas->filter(fn (BiVentaHora $lectura): bool => $lectura->fecha->toDateString() === $anterior->toDateString()), $porTerminal);
 

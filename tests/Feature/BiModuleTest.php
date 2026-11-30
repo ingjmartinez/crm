@@ -1041,8 +1041,13 @@ class BiModuleTest extends TestCase
         BiVentaHora::factory()->create(['fecha' => today()->toDateString(), 'hora' => 10, 'productos_terminales' => null]);
         $this->withoutMiddleware();
         $url = route('bi.encargados.dia');
+        DB::enableQueryLog();
         $this->getJson($url)->assertOk()->assertJsonPath('cantidadTerminales', 3)
             ->assertJsonPath('lecturasPorHora.0.total', 600)->assertJsonCount(1, 'lecturasPorHora');
+        $consultaLecturas = collect(DB::getQueryLog())->first(fn (array $consulta): bool => str_contains($consulta['query'], 'bi_venta_horas'));
+        DB::disableQueryLog();
+        $this->assertNotNull($consultaLecturas);
+        $this->assertStringContainsString('order by fecha asc, hora asc', str_replace(['"', '`'], '', $consultaLecturas['query']));
         $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()
             ->assertJsonPath('cantidadTerminales', 2)->assertJsonPath('lecturasPorHora.0.total', 300)
             ->assertJsonPath('lecturasSemanaAnterior.0.total', 150)
