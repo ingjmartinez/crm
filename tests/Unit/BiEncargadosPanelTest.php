@@ -7,7 +7,7 @@ use Symfony\Component\Process\Process;
 
 class BiEncargadosPanelTest extends TestCase
 {
-    public function test_managers_have_terminal_cards_below_current_day_with_equal_height(): void
+    public function test_managers_show_all_terminal_card_rows_without_clipping(): void
     {
         $script = <<<'JS'
 import assert from 'node:assert/strict';
@@ -46,7 +46,10 @@ panel.encargadoFiltro.value = '2';
 assert.deepEqual(panel.encargadosHoyFiltrados.value, [{ id: 2 }]);
 panel.encargadoFiltro.value = '3';
 assert.deepEqual(panel.encargadosHoyFiltrados.value, []);
-assert.match(source, /\.bi-encargados-blocks\s*\{\s*display: grid;\s*grid-auto-rows: 1fr;\s*\}/);
+assert.match(source, /\.bi-encargados-blocks\s*\{\s*display: grid;\s*grid-auto-rows: auto;\s*\}/);
+const cardGridStyles = source.match(/\.bi-encargados-mini-grid\s*\{([^}]+)\}/)[1];
+assert.doesNotMatch(cardGridStyles, /(?:max-)?height\s*:|overflow(?:-y)?\s*:/);
+assert.match(cardGridStyles, /repeat\(auto-fill, minmax\(min\(230px, 100%\), 1fr\)\)/);
 JS;
         $process = new Process(['node', '--input-type=module', '-e', $script,
             dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/Dashboard.vue']);

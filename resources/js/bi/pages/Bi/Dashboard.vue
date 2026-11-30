@@ -948,8 +948,8 @@ function recalcularVentas() {
 </template>
 
 <style scoped>
-.bi-encargados-blocks { display: grid; grid-auto-rows: 1fr; }
-.bi-encargados-mini-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; max-height: 214px; overflow: auto; }
+.bi-encargados-blocks { display: grid; grid-auto-rows: auto; }
+.bi-encargados-mini-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 12px; }
 .bi-encargado-mini { padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 15px; min-width: 0; }
 .bi-encargado-mini h3 { margin: 0 0 10px; font-size: 14px; color: #475569; overflow-wrap: anywhere; }
 .bi-encargado-mini > strong { display: block; color: #008fb8; font-size: 29px; }
