@@ -134,6 +134,9 @@ class BiModuleTest extends TestCase
         (require database_path('migrations/2026_10_03_130148_create_bi_venta_snapshots_table.php'))->up();
         (require database_path('migrations/2026_10_20_170729_add_productos_terminales_to_bi_venta_horas_table.php'))->up();
         (require database_path('migrations/2026_10_21_153703_create_bi_horarios_table.php'))->up();
+        (require database_path('migrations/2026_11_27_121812_create_zona_encargados_tables.php'))->up();
+        (require database_path('migrations/2026_11_27_145609_create_bi_encargado_precalculos_tables.php'))->up();
+        \Illuminate\Support\Facades\Queue::fake([\App\Jobs\PrecalcularEncargadosJob::class]);
     }
 
     public function test_bi_route_is_protected_and_listed_in_dashboard_hub(): void
@@ -980,6 +983,47 @@ class BiModuleTest extends TestCase
         }
     }
 
+    public function test_managers_daily_cards_count_unique_assigned_terminals_and_list_zero_sales(): void
+    {
+        $ana = \App\Models\ZonaEncargado::factory()->create(['nombre' => 'Ana', 'apellido' => 'Perez', 'empleado_id' => 1]);
+        $luis = \App\Models\ZonaEncargado::factory()->create(['nombre' => 'Luis', 'empleado_id' => 2]);
+        \App\Models\ZonaEncargado::factory()->create(['puesto' => 'coordinador', 'empleado_id' => 3]);
+        \App\Models\ZonaEncargado::factory()->create(['empleado_id' => null]);
+        foreach ([
+            ['001', 'Grupo Joselito', 'R1', 'LOTOBET', 1],
+            ['1', 'Grupo Joselito', 'R1', 'LOTOBET', 1],
+            ['002', 'Grupo Joselito', 'R1', 'LOTOBET', 1],
+            ['003', 'Grupo Joselito', 'R1', 'LOTOBET', 0],
+            ['004', 'Grupo Joselito', 'R1', 'OTRO', 1],
+            ['005', 'Otra', 'R2', 'LOTOBET', 1],
+            ['   ', 'Grupo Joselito', 'R1', 'LOTOBET', 1],
+        ] as [$terminal, $empresa, $ruta, $sistema, $estatus]) {
+            $agencia = Agencia::query()->create(compact('terminal', 'empresa', 'ruta', 'sistema', 'estatus') + ['nombre_agencia' => 'Agencia '.$terminal]);
+            $ana->agencias()->attach($agencia);
+        }
+        DB::table('catalogo_juegos')->insert(['producto_id' => '1', 'tipo' => 'Tradicional']);
+        BiVentaHora::factory()->create(['productos_terminales' => ['1' => ['1' => 100], '2' => ['1' => 0]]]);
+
+        $this->withoutMiddleware()->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Partial-Component' => 'Bi/Dashboard',
+            'X-Inertia-Partial-Data' => 'encargadosTerminalesHoy',
+        ])->get(route('bi.index', ['empresa' => 'Grupo Joselito', 'ruta' => 'R1']))
+            ->assertOk()->assertJsonCount(2, 'props.encargadosTerminalesHoy')
+            ->assertJsonPath('props.encargadosTerminalesHoy.0.id', $ana->id)
+            ->assertJsonPath('props.encargadosTerminalesHoy.0.cantidadTerminales', 2)
+            ->assertJsonCount(1, 'props.encargadosTerminalesHoy.0.terminalesSinVentas')
+            ->assertJsonPath('props.encargadosTerminalesHoy.0.terminalesSinVentas.0.terminal', '2')
+            ->assertJsonPath('props.encargadosTerminalesHoy.1.id', $luis->id)
+            ->assertJsonPath('props.encargadosTerminalesHoy.1.cantidadTerminales', 0)
+            ->assertJsonPath('props.encargadosTerminalesHoy.1.terminalesSinVentas', []);
+
+        $catalogo = app(AgenciaTerminalCatalogo::class);
+        $this->assertSame(3, $catalogo->encargadosHoy([], null, null)[0]['cantidadTerminales']);
+        $this->assertNull($catalogo->encargadosHoy(null, 'Grupo Joselito', 'R1')[0]['terminalesSinVentas']);
+        $this->assertSame(0, $catalogo->encargadosHoy([], 'Grupo Joselito', 'R2')[0]['cantidadTerminales']);
+    }
+
     public function test_filtered_zero_sales_card_counts_unique_nonempty_terminals_and_preserves_unavailable_sales(): void
     {
         foreach ([' 001 ', '1', ' 002 ', '2', null, '', '   '] as $terminal) {
@@ -1267,6 +1311,20 @@ class BiModuleTest extends TestCase
         $this->withHeader('X-Inertia', 'true')
             ->get(route('bi.index', ['desde' => $fecha, 'hasta' => today()->toDateString()]))
             ->assertJsonPath('props.ventasPorCategoria.tradicional', 125);
+    }
+
+    public function test_local_manual_recalculate_executes_encargados_immediately_without_a_worker(): void
+    {
+        $this->app->instance('env', 'local');
+        $fecha = CarbonImmutable::yesterday()->toDateString();
+        $this->mock(\App\Services\Bi\PrecalculoEncargados::class)->shouldReceive('generarRango')->once()
+            ->withArgs(fn ($desde, $hasta, bool $forzar): bool => $desde->toDateString() === $fecha && $hasta->toDateString() === $fecha && $forzar)
+            ->andReturn(1);
+
+        $this->withoutMiddleware()->post(route('bi.recalcular'), ['desde' => $fecha, 'hasta' => $fecha])
+            ->assertRedirect();
+
+        \Illuminate\Support\Facades\Queue::assertNothingPushed();
     }
 
     public function test_recalculate_action_rejects_today_only_and_ranges_over_31_days(): void

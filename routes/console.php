@@ -15,3 +15,5 @@ Schedule::command('bi:resumir-ventas-dia')->dailyAt('05:00')->withoutOverlapping
 Schedule::command('bi:resumir-ventas-dia')->dailyAt('06:30')->withoutOverlapping(180);
 Schedule::command('bi:resumir-ventas-dia')->dailyAt('12:30')->withoutOverlapping(180);
 Schedule::command('bi:resumir-ventas-dia --solo-faltantes')->dailyAt('16:30')->withoutOverlapping(180);
+Schedule::command('bi:precalcular-encargados')->dailyAt('05:30')->timezone('America/Santo_Domingo')->environments('production')->withoutOverlapping(180)->runInBackground()->appendOutputTo(storage_path('logs/bi-encargados-precalculo.log'));
+Schedule::command('queue:work bi-encargados --queue=bi-encargados --stop-when-empty --timeout=3600 --tries=2 --max-time=50')->everyMinute()->environments('production')->withoutOverlapping(70)->runInBackground()->appendOutputTo(storage_path('logs/bi-encargados-cola.log'));

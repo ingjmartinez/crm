@@ -188,6 +188,58 @@ class BiControlHorarioTest extends TestCase
             ->assertJsonPath('terminales.0.estado', 'temprano');
     }
 
+    public function test_internal_terminal_scope_excludes_unassigned_attendance_and_sales(): void
+    {
+        DB::table('agencias')->insert([
+            ['terminal' => '0012', 'nombre_agencia' => 'Asignada'],
+            ['terminal' => '13', 'nombre_agencia' => 'Otra'],
+        ]);
+        DB::table('asistencias_bet')->insert([
+            ['fecha' => '2026-10-10', 'cedula' => '00100000001', 'agencia_id' => '12', 'primer_login' => '2026-10-10 08:00:00', 'ultimo_login' => '2026-10-10 17:00:00'],
+            ['fecha' => '2026-10-10', 'cedula' => '00100000002', 'agencia_id' => '13', 'primer_login' => '2026-10-10 08:30:00', 'ultimo_login' => '2026-10-10 17:00:00'],
+        ]);
+        DB::table('ponche_por_cedula_ventas')->insert([
+            ['terminal' => '12', 'usuario_venta' => '00100000001', 'fecha_transaccion' => '2026-10-10 16:00:00', 'tipo' => 'Tradicional', 'estatus' => 'Aplicado'],
+            ['terminal' => '13', 'usuario_venta' => '00100000002', 'fecha_transaccion' => '2026-10-10 16:00:00', 'tipo' => 'Tradicional', 'estatus' => 'Aplicado'],
+        ]);
+        $filtros = ['desde' => '2026-10-10', 'hasta' => '2026-10-10', 'sistema' => 'lotobet',
+            'terminales' => ['12'], 'entrada' => '08:00', 'salida' => '17:00'];
+        $resultado = app(\App\Services\Bi\ControlHorario::class)->consultar($filtros);
+        $this->assertCount(1, $resultado);
+        $this->assertSame('12', $resultado[0]['terminal']);
+        $actividad = app(\App\Services\RecursosHumanos\ConciliacionHorarioService::class)->actividad('2026-10-10', '2026-10-10', ['12']);
+        $this->assertSame(['2026-10-10|12'], $actividad->keys()->all());
+    }
+
+    public function test_manager_metrics_do_not_reconcile_sales_for_unconfigured_schedules(): void
+    {
+        DB::table('agencias')->insert(['terminal' => '0012', 'nombre_agencia' => 'Asignada']);
+        $registro = ['fecha' => '2026-09-01', 'cedula' => '00100000001', 'agencia_id' => '12',
+            'primer_login' => '2026-09-01 08:00:00', 'ultimo_login' => '2026-09-01 17:00:00'];
+        DB::table('asistencias_bet')->insert([$registro, $registro]);
+        $this->mock(\App\Services\RecursosHumanos\ConciliacionHorarioService::class)->shouldNotReceive('actividad');
+        $resultado = app(\App\Services\Bi\ControlHorario::class)->consultar([
+            'desde' => '2026-09-01', 'hasta' => '2026-09-01', 'sistema' => 'lotobet',
+            'terminales' => ['12'], 'solo_configurados' => true, 'entrada' => '00:00', 'salida' => '23:59',
+        ]);
+        $this->assertSame([['terminal' => '12', 'horario_tipo' => 'general', 'minutos_entrada' => null, 'minutos_salida' => null]], $resultado);
+    }
+
+    public function test_monthly_query_date_indexes_can_be_created_and_reverted(): void
+    {
+        Schema::create('nomina_domingo_ventas', function (Blueprint $table): void {
+            $table->id();
+            $table->dateTime('fecha_transaccion');
+        });
+        $migration = require database_path('migrations/2026_11_27_134302_add_date_indexes_for_bi_encargados_queries.php');
+        $migration->up();
+        $this->assertTrue(Schema::hasIndex('asistencias_bet', 'bi_asistencias_fecha_agencia_index'));
+        $this->assertTrue(Schema::hasIndex('nomina_domingo_ventas', 'bi_nomina_ventas_fecha_index'));
+        $migration->down();
+        $this->assertFalse(Schema::hasIndex('asistencias_bet', 'bi_asistencias_fecha_agencia_index'));
+        Schema::dropIfExists('nomina_domingo_ventas');
+    }
+
     public function test_lotobet_token_action_can_regenerate_the_token_for_live_watch(): void
     {
         $service = $this->mock(LotobetSessionService::class);

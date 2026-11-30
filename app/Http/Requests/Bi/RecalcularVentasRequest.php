@@ -19,6 +19,7 @@ class RecalcularVentasRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'vista' => ['sometimes', 'string', 'in:encargados'],
             'desde' => ['required', 'date_format:Y-m-d', 'before:today'],
             'hasta' => ['required', 'date_format:Y-m-d', 'after_or_equal:desde', 'before_or_equal:today'],
         ];

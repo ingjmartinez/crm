@@ -103,7 +103,9 @@ class ControlHorario
     public function consultar(array $filters): array
     {
         $cedula = $filters['cedula'] ?? null;
+        $terminales = $filters['terminales'] ?? null;
         $agencias = Agencia::query()
+            ->when($terminales !== null, fn ($query) => $query->whereIn(DB::raw('CAST(terminal AS UNSIGNED)'), $terminales))
             ->when($filters['empresa'] ?? null, fn ($query, $value) => $query->where('empresa', $value))
             ->when($filters['zona'] ?? null, fn ($query, $value) => $query->where('zona', $value))
             ->when($filters['ruta'] ?? null, fn ($query, $value) => $query->where('ruta', $value))
@@ -115,9 +117,10 @@ class ControlHorario
         if ($filters['sistema'] !== 'lotonet') {
             $rows = $rows->concat(Asistencia::query()
                 ->whereBetween('fecha', [$filters['desde'], $filters['hasta']])
+                ->when($terminales !== null, fn ($query) => $query->whereIn(DB::raw('CAST(agencia_id AS UNSIGNED)'), $terminales))
                 ->when($cedula, fn ($query) => $query->whereRaw("REPLACE(REPLACE(cedula, '-', ''), ' ', '') = ?", [$cedula]))
-                ->get(['fecha', 'cedula', 'agencia_id', 'primer_login', 'ultimo_login'])
-                ->map(fn (Asistencia $row): array => [
+                ->toBase()->get(['fecha', 'cedula', 'agencia_id', 'primer_login', 'ultimo_login'])
+                ->map(fn (object $row): array => [
                     'fecha' => (string) $row->fecha, 'cedula' => $this->documento($row->cedula),
                     'terminal' => $this->clave($row->agencia_id), 'sistema' => 'Lotobet',
                     'primer_login' => $row->primer_login, 'ultimo_login' => $row->ultimo_login,
@@ -126,9 +129,10 @@ class ControlHorario
         if ($filters['sistema'] !== 'lotobet') {
             $rows = $rows->concat(AsistenciaNet::query()
                 ->whereBetween('entrada', [$filters['desde'].' 00:00:00', $filters['hasta'].' 23:59:59'])
+                ->when($terminales !== null, fn ($query) => $query->whereIn(DB::raw('CAST(terminal AS UNSIGNED)'), $terminales))
                 ->when($cedula, fn ($query) => $query->whereRaw("REPLACE(REPLACE(identificacion, '-', ''), ' ', '') = ?", [$cedula]))
-                ->get(['identificacion', 'terminal', 'entrada', 'salida'])
-                ->map(fn (AsistenciaNet $row): array => [
+                ->toBase()->get(['identificacion', 'terminal', 'entrada', 'salida'])
+                ->map(fn (object $row): array => [
                     'fecha' => substr((string) $row->entrada, 0, 10), 'cedula' => $this->documento($row->identificacion),
                     'terminal' => $this->clave($row->terminal), 'sistema' => 'Lotonet',
                     'primer_login' => $row->entrada, 'ultimo_login' => $row->salida,
@@ -137,6 +141,20 @@ class ControlHorario
 
         $rows = $rows->filter(fn (array $row): bool => $row['cedula'] !== '' && $agencias->has($row['terminal']));
         $horarios = BiHorario::query()->get(['clave', 'tipo', 'entrada', 'salida'])->keyBy('clave');
+        $sinHorario = [];
+        if ($filters['solo_configurados'] ?? false) {
+            $tieneHorario = fn (array $row): bool => $horarios->has('empleado_terminal:'.$row['cedula'].':'.$row['terminal'])
+                || $horarios->has('empleado:'.$row['cedula'].':') || $horarios->has('terminal::'.$row['terminal']);
+            $sinHorario = $rows->reject($tieneHorario)
+                ->unique(fn (array $row): string => $row['fecha'].'|'.$row['cedula'].'|'.$row['sistema'].'|'.$row['terminal'])
+                ->map(fn (array $row): array => ['terminal' => $row['terminal'], 'horario_tipo' => 'general',
+                    'minutos_entrada' => null, 'minutos_salida' => null])->values()->all();
+            $rows = $rows->filter($tieneHorario);
+            if ($rows->isEmpty()) {
+                return $sinHorario;
+            }
+            $terminales = $rows->pluck('terminal')->unique()->values()->all();
+        }
         $cedulas = $rows->pluck('cedula')->unique();
         $empleados = $cedulas->isEmpty() ? collect() : Empleado::query()
             ->whereIn(DB::raw("REPLACE(REPLACE(cedula, '-', ''), ' ', '')"), $cedulas->all())
@@ -146,9 +164,9 @@ class ControlHorario
             ->keyBy(fn (Empleado $empleado): string => $this->documento($empleado->cedula));
 
         $conciliacion = $this->conciliacion;
-        $actividad = $conciliacion->actividad($filters['desde'], $filters['hasta']);
+        $actividad = $conciliacion->actividad($filters['desde'], $filters['hasta'], $terminales);
 
-        return $rows->groupBy(fn (array $row): string => $row['fecha'].'|'.$row['cedula'].'|'.$row['sistema'].'|'.$row['terminal'])
+        $resultado = $rows->groupBy(fn (array $row): string => $row['fecha'].'|'.$row['cedula'].'|'.$row['sistema'].'|'.$row['terminal'])
             ->map(function (Collection $ponches) use ($agencias, $empleados, $conciliacion, $actividad, $horarios, $filters): array {
                 $row = $ponches->first();
                 $primero = $ponches->pluck('primer_login')->filter()->min();
@@ -181,6 +199,8 @@ class ControlHorario
                     'minutos_salida' => $salida ? (int) round($salidaProgramada->diffInMinutes($salida, false)) : null,
                 ];
             })->sortBy([['fecha', 'desc'], ['nombre', 'asc']])->values()->all();
+
+        return array_merge($sinHorario, $resultado);
     }
 
     private function clave(mixed $value): string

@@ -5,11 +5,17 @@ import { currencyInputCaret, formatCurrencyInput, normalizeCurrencyInput } from 
 import { cantidadTerminalesAl80, limitesTerminalesAl80 } from '../../terminales-limites.js';
 import { compareHourlySales } from '../../hourly-comparison.js';
 import { paginateEntries, rankLiveEntries } from '../../entry-rankings.js';
+import EncargadosPanel from './EncargadosPanel.vue';
 
 const props = defineProps({
     modulo: { type: String, required: true },
     menuUrl: { type: String, required: true },
     biUrl: { type: String, required: true },
+    encargadosUrl: { type: String, required: true },
+    encargadosMinimosUrl: { type: String, required: true },
+    encargadosDetalleUrl: { type: String, required: true },
+    encargadosDisponibles: { type: Array, default: () => [] },
+    encargadosTerminalesHoy: { type: Array, default: () => [] },
     controlHorarioUrl: { type: String, required: true },
     vigilanciaHorarioUrl: { type: String, required: true },
     generarTokenLotobetUrl: { type: String, required: true },
@@ -69,6 +75,7 @@ const tabs = [
     { key: 'entrada', name: 'Control de Entrada', color: 'gold' },
     { key: 'limites', name: 'Límite de Ventas', color: 'red' },
     { key: 'metricas', name: 'Métricas', color: 'violet' },
+    { key: 'encargados', name: 'Encargados', color: 'green' },
 ];
 const periods = ['5 días', '15 días', 'Último mes', '30 días', '60 días', '90 días', 'Todo'];
 const activeTab = ref('dashboard');
@@ -190,6 +197,9 @@ function guardarLimite() {
 const zone = ref(props.zonaSeleccionada);
 const company = ref(props.empresaSeleccionada);
 const routeFilter = ref(props.rutaSeleccionada);
+const encargadoFiltro = ref('');
+const encargadosHoyFiltrados = computed(() => props.encargadosTerminalesHoy.filter((encargado) =>
+    !encargadoFiltro.value || String(encargado.id) === String(encargadoFiltro.value)));
 const filtroActivo = computed(() => Boolean(company.value || zone.value || routeFilter.value));
 const alcancePanel = computed(() => [company.value, zone.value, routeFilter.value].filter(Boolean).join(' · ') || 'Consorcio');
 const search = ref('');
@@ -203,6 +213,8 @@ const filterLoading = ref(false);
 let filterRequestId = 0;
 const recalculando = ref(false);
 const recalculoError = ref('');
+const revisionEncargados = ref(0);
+const metaEncargadosAbierta = ref(false);
 const comparativoAbierto = ref(false);
 const abrirComparativoButton = ref(null);
 const cerrarComparativoButton = ref(null);
@@ -240,7 +252,7 @@ onMounted(() => {
                 desde: from.value,
                 hasta: until.value,
             }, {
-                only: ['lecturasPorHora', 'lecturasSemanaAnterior', 'rutasConMasVenta', 'indicadores', 'quinielaLotekaHoy', 'megaChanceHoy', 'alertasProductos', 'promediosHistoricos', 'terminales', 'horaVentasCatalogo', 'terminalesSinVentas'],
+                only: ['lecturasPorHora', 'lecturasSemanaAnterior', 'rutasConMasVenta', 'indicadores', 'quinielaLotekaHoy', 'megaChanceHoy', 'alertasProductos', 'promediosHistoricos', 'terminales', 'horaVentasCatalogo', 'terminalesSinVentas', 'encargadosTerminalesHoy'],
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
@@ -612,6 +624,10 @@ function selectPeriod(period) {
 function selectTab(tab) {
     activeTab.value = tab;
     search.value = '';
+    if (tab === 'encargados' && zone.value) {
+        zone.value = '';
+        navigateWithFilters();
+    }
 }
 
 function resetPeriod() {
@@ -657,9 +673,10 @@ function applyPeriod() {
 
 function recalcularVentas() {
     recalculoError.value = '';
-    router.post(props.recalcularUrl, { desde: from.value, hasta: until.value }, {
+    router.post(props.recalcularUrl, { desde: from.value, hasta: until.value, ...(activeTab.value === 'encargados' ? { vista: 'encargados' } : {}) }, {
         preserveScroll: true,
         onStart: () => { recalculando.value = true; },
+        onSuccess: () => { revisionEncargados.value++; },
         onFinish: () => { recalculando.value = false; },
         onError: (errors) => { recalculoError.value = errors.hasta || errors.desde || 'No se pudo recalcular el período.'; },
     });
@@ -681,19 +698,22 @@ function recalcularVentas() {
         </header>
         <nav class="bi-nav" aria-label="Secciones BI">
             <button v-for="tab in tabs" :key="tab.key" type="button" class="bi-nav-item" :class="{ active: activeTab === tab.key }" @click="selectTab(tab.key)"><span :class="tab.color">■</span>{{ tab.name }}<b v-if="tab.key === 'limites' && cantidadAlertas" class="bi-nav-badge" title="Productos con alerta">{{ cantidadAlertas }}</b></button>
+            <select v-model="encargadoFiltro" class="bi-zone" aria-label="Elegir encargado" :disabled="activeTab !== 'encargados'" :title="activeTab !== 'encargados' ? 'Disponible en la vista Encargados' : 'Filtrar por encargado'"><option value="">— Todos los encargados —</option><option v-for="encargado in encargadosDisponibles" :key="encargado.id" :value="String(encargado.id)">{{ encargado.nombre }} {{ encargado.apellido }}</option></select>
             <select v-model="company" class="bi-zone" aria-label="Elegir empresa" @change="selectCompany"><option value="">— Ambas empresas —</option><option v-for="empresa in empresas" :key="empresa" :value="empresa">{{ empresa }}</option></select>
-            <select v-model="zone" class="bi-zone" aria-label="Elegir zona" @change="selectZone"><option value="">— Todas las zonas —</option><option v-for="zona in zonas" :key="zona" :value="zona">{{ zona }}</option></select>
+            <select v-model="zone" class="bi-zone" aria-label="Elegir zona" :disabled="activeTab === 'encargados'" :title="activeTab === 'encargados' ? 'El filtro de zona se habilitará más adelante' : ''" @change="selectZone"><option value="">{{ activeTab === 'encargados' ? 'Zona — Próximamente' : '— Todas las zonas —' }}</option><option v-for="zona in zonas" :key="zona" :value="zona">{{ zona }}</option></select>
             <select v-model="routeFilter" class="bi-zone" aria-label="Elegir ruta" @change="navigateWithFilters"><option value="">— Todas las rutas —</option><option v-for="ruta in rutas" :key="ruta" :value="ruta">{{ ruta }}</option></select>
         </nav>
-<div v-if="activeTab !== 'entrada'" class="bi-filters"><strong>FILTRAR POR PERÍODO</strong><input v-model="from" type="date" aria-label="Fecha inicial"><input v-model="until" type="date" aria-label="Fecha final"><button class="bi-primary" type="button" @click="activePeriod = 'Personalizado'; applyPeriod()">Aplicar</button><button class="bi-clear" type="button" @click="resetPeriod">✕ Todo</button><div class="bi-periods"><button v-for="period in periods" :key="period" type="button" :class="{ active: activePeriod === period }" @click="selectPeriod(period)">{{ period }}</button></div><button class="bi-recalculate" type="button" :disabled="recalculando" title="Recalcula hasta 31 días cerrados de ventas y premios" @click="recalcularVentas">{{ recalculando ? 'Recalculando…' : '↻ Recalcular datos' }}</button></div>
+<div v-if="activeTab !== 'entrada'" class="bi-filters"><strong>FILTRAR POR PERÍODO</strong><input v-model="from" type="date" aria-label="Fecha inicial"><input v-model="until" type="date" aria-label="Fecha final"><button class="bi-primary" type="button" @click="activePeriod = 'Personalizado'; applyPeriod()">Aplicar</button><button class="bi-clear" type="button" @click="resetPeriod">✕ Todo</button><div class="bi-periods"><button v-for="period in periods" :key="period" type="button" :class="{ active: activePeriod === period }" @click="selectPeriod(period)">{{ period }}</button></div><button v-if="activeTab === 'encargados'" class="bi-meta-button" type="button" aria-haspopup="dialog" @click="metaEncargadosAbierta = true">Meta</button><button class="bi-recalculate" :class="{ 'bi-recalculate-with-meta': activeTab === 'encargados' }" type="button" :disabled="recalculando" title="Recalcula hasta 31 días cerrados de ventas y premios" @click="recalcularVentas">{{ recalculando ? 'Recalculando…' : '↻ Recalcular datos' }}</button></div>
         <main class="bi-main" :aria-busy="filterLoading">
             <div v-if="periodError" class="bi-period-error" role="alert">{{ periodError }}</div>
             <div v-if="recalculoError" class="bi-period-error" role="alert">{{ recalculoError }}</div>
             <div v-if="mensajeRecalculo" class="bi-recalculate-success" role="status">{{ mensajeRecalculo }}</div>
             <div v-if="activeTab === 'metricas'" class="bi-notice"><b>BI EN CONSTRUCCIÓN</b> Algunas métricas esperan sus fuentes.</div>
-            <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && ventasPorCategoria.diasSinDatos" class="bi-period-error" role="status">Faltan {{ ventasPorCategoria.diasSinDatos }} día(s) de datos históricos en este período. El total mostrado es parcial.</div>
-            <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && includesToday" class="bi-notice">El día en curso se muestra arriba. Los gráficos históricos usan días cerrados hasta ayer.</div>
-            <template v-if="activeTab === 'dashboard'">
+            <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && activeTab !== 'encargados' && ventasPorCategoria.diasSinDatos" class="bi-period-error" role="status">Faltan {{ ventasPorCategoria.diasSinDatos }} día(s) de datos históricos en este período. El total mostrado es parcial.</div>
+            <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && activeTab !== 'encargados' && includesToday" class="bi-notice">El día en curso se muestra arriba. Los gráficos históricos usan días cerrados hasta ayer.</div>
+            <div v-if="activeTab === 'encargados'" class="bi-heading"><h1>Encargados — {{ [empresaSeleccionada, rutaSeleccionada].filter(Boolean).join(' · ') || 'Todas las empresas y rutas' }}</h1><p>Metas diarias y del período, ventas y días de cumplimiento. El bloque Día en curso muestra las ventas de hoy por empresa y ruta.</p></div>
+            <template v-if="activeTab === 'dashboard' || activeTab === 'encargados'">
+                <div :class="{ 'bi-encargados-blocks': activeTab === 'encargados' }">
                 <section class="bi-panel bi-today">
                     <div class="bi-title"><h2>DÍA EN CURSO <em>PARCIAL</em></h2><span>Lecturas horarias de LotoBet · {{ fechaLecturas }} · {{ lecturasPorHora.length }} lecturas hoy</span></div>
                     <div class="bi-today-body">
@@ -726,6 +746,26 @@ function recalcularVentas() {
                         <div class="bi-group-list"><span>RUTAS CON MÁS VENTA HOY</span><div v-for="ruta in rutasConMasVenta" :key="ruta.nombre"><span>{{ ruta.nombre }}</span><b>{{ formatDop(ruta.monto) }}</b></div><p v-if="!rutasConMasVenta.length">Aún no hay ventas asociadas a rutas en la lectura de hoy.</p></div>
                     </div>
                 </section>
+                <section v-if="activeTab === 'encargados'" class="bi-panel bi-today bi-encargados-terminales" aria-label="Terminales por encargado">
+                    <div class="bi-title"><h2>TERMINALES POR ENCARGADO</h2><span>Día en curso · {{ fechaLecturas }}</span></div>
+                    <p class="bi-caption">Terminales activas de LotoBet asignadas, según empresa y ruta. Ventas de loterías acumuladas de hoy.</p>
+                    <div class="bi-encargados-mini-grid">
+                        <article v-for="encargado in encargadosHoyFiltrados" :key="encargado.id" class="bi-encargado-mini">
+                            <h3>{{ encargado.nombre }}</h3>
+                            <strong>{{ formatNumber(encargado.cantidadTerminales) }}</strong>
+                            <span>Terminales asignadas</span>
+                            <p v-if="encargado.terminalesSinVentas === null" class="bi-caption" role="status">Esperando captura de ventas.</p>
+                            <details v-else-if="encargado.terminalesSinVentas.length">
+                                <summary>{{ formatNumber(encargado.terminalesSinVentas.length) }} con ventas en cero</summary>
+                                <ul><li v-for="terminal in encargado.terminalesSinVentas" :key="terminal.terminal"><b>{{ terminal.terminal }}</b> · {{ terminal.nombre }} <span>{{ formatDop(0) }}</span></li></ul>
+                            </details>
+                            <p v-else class="bi-caption">{{ encargado.cantidadTerminales ? 'Todas tienen ventas hoy.' : 'Sin terminales asignadas para estos filtros.' }}</p>
+                        </article>
+                        <p v-if="!encargadosHoyFiltrados.length" class="bi-caption">No hay encargados para los filtros seleccionados.</p>
+                    </div>
+                </section>
+                </div>
+                <template v-if="activeTab === 'dashboard'">
                 <section class="bi-panel bi-today bi-sales-types" aria-label="Reporte de ventas tradicionales y no tradicionales">
                     <div class="bi-title"><h2>VENTAS POR TIPO · DÍA EN CURSO <em>PARCIAL</em></h2><span>Lectura LotoBet · {{ fechaLecturas }} · {{ hourlyLatest ? `${String(hourlyLatest.hora).padStart(2, '0')}:00` : 'sin lectura' }}</span></div>
                     <div v-if="ventasPorTipoHoy.length" class="bi-sales-types-grid">
@@ -785,6 +825,7 @@ function recalcularVentas() {
                     <div class="bi-table-scroll"><table><thead><tr><th>#</th><th>Terminal</th><th>Agencia</th><th>Código</th><th>Empresa</th><th>Ciudad</th><th>Estado</th><th>Tradicional</th><th>No tradicional</th><th>Total</th></tr></thead><tbody><tr v-for="(row, index) in terminales.data" :key="row.id"><td>{{ terminales.from + index }}</td><td><b>{{ row.terminal }}</b></td><td>{{ row.nombre_agencia || 'Sin nombre' }}</td><td>{{ row.agencia || '—' }}</td><td>{{ row.empresa || '—' }}</td><td>{{ row.ciudad || '—' }}</td><td><span :class="row.estatus === 1 ? 'green' : 'red'">{{ row.estatus === 1 ? 'Activa' : 'Inactiva' }}</span></td><td>{{ row.venta_tradicional_hoy === null ? '—' : formatDop(row.venta_tradicional_hoy) }}</td><td>{{ row.venta_no_tradicional_hoy === null ? '—' : formatDop(row.venta_no_tradicional_hoy) }}</td><td><b>{{ row.venta_total_hoy === null ? '—' : formatDop(row.venta_total_hoy) }}</b></td></tr><tr v-if="!terminales.data.length"><td colspan="10" class="bi-empty">No se encontraron terminales</td></tr></tbody></table></div>
                     <div class="bi-pagination"><span>Mostrando {{ terminales.from || 0 }}–{{ terminales.to || 0 }} de {{ terminales.total }}</span><div><a v-if="terminales.prev_page_url" :href="terminales.prev_page_url">← Anterior</a><span>Página {{ terminales.current_page }} de {{ terminales.last_page }}</span><a v-if="terminales.next_page_url" :href="terminales.next_page_url">Siguiente →</a></div></div>
                 </section>
+            </template>
             </template>
             <template v-else-if="activeTab === 'productos'">
                 <section class="bi-panel bi-products-empty" aria-label="Record de Productos">
@@ -863,7 +904,9 @@ function recalcularVentas() {
                     <p class="bi-caption">La venta se actualiza con las capturas del día. Sin una lectura nueva por producto, se muestra “Sin lectura”.</p>
                 </section>
             </template>
+
             <template v-else><div class="bi-heading"><h1>Métricas — {{ alcancePanel }}</h1><p>Indicadores comparativos del período seleccionado.</p></div><div class="bi-kpi-grid four"><div v-for="metric in metrics" :key="metric.name" class="bi-panel bi-stat"><span>{{ metric.name.toUpperCase() }}</span><strong :class="metric.color">{{ metric.value }}</strong><small>{{ metric.change }}</small></div></div><section class="bi-panel bi-chart-panel"><div class="bi-title"><h2>EVOLUCIÓN DE INDICADORES</h2></div><span v-if="!filtroActivo" class="bi-demo-label">Gráfico ilustrativo pendiente de datos comparativos</span><div v-if="!filtroActivo" class="bi-bars-chart"><div v-for="(height, index) in sales" :key="index" class="bi-bar-set"><div class="bi-bars"><div class="bi-bar sales" :style="{ height: `${height}%` }"></div><div class="bi-bar prizes" :style="{ height: `${prizes[index]}%` }"></div></div><small>{{ dates[index] }}</small></div></div></section></template>
+            <EncargadosPanel v-if="activeTab === 'encargados'" :revision="revisionEncargados" :meta-abierta="metaEncargadosAbierta" @cerrar-meta="metaEncargadosAbierta = false" :url="encargadosUrl" :guardar-url="encargadosMinimosUrl" :detalle-url="encargadosDetalleUrl" :encargado="encargadoFiltro" :empresa="empresaSeleccionada" :ruta="rutaSeleccionada" :desde="periodoVentas.desde" :hasta="periodoVentas.hasta" />
         </main>
         <dialog ref="terminalesSinVentasDialog" class="bi-comparison-modal bi-zero-sales-modal" aria-labelledby="bi-zero-sales-title" aria-describedby="bi-zero-sales-description">
             <div class="bi-comparison-header">
@@ -905,6 +948,17 @@ function recalcularVentas() {
 </template>
 
 <style scoped>
+.bi-encargados-blocks { display: grid; grid-auto-rows: 1fr; }
+.bi-encargados-mini-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; max-height: 214px; overflow: auto; }
+.bi-encargado-mini { padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 15px; min-width: 0; }
+.bi-encargado-mini h3 { margin: 0 0 10px; font-size: 14px; color: #475569; overflow-wrap: anywhere; }
+.bi-encargado-mini > strong { display: block; color: #008fb8; font-size: 29px; }
+.bi-encargado-mini > span { color: #64748b; font-size: 13px; }
+.bi-encargado-mini details { margin-top: 12px; color: #e11d48; font-size: 13px; }
+.bi-encargado-mini summary { cursor: pointer; font-weight: 700; }
+.bi-encargado-mini ul { list-style: none; padding: 0; margin-bottom: 0; color: #475569; }
+.bi-encargado-mini li { padding: 8px 0; border-top: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+.bi-encargado-mini li span { display: block; color: #e11d48; }
 .bi-zero-sales-card { width: 100%; border: 0; text-align: left; cursor: pointer; }
 .bi-zero-sales-card:hover, .bi-zero-sales-card:focus-visible { outline: 2px solid #e51a48; outline-offset: 2px; }
 .bi-zero-sales-modal { margin: auto; width: min(640px, calc(100% - 24px)); max-height: 85dvh; box-sizing: border-box; }
@@ -928,6 +982,8 @@ function recalcularVentas() {
 .bi-pagination a { border: 1px solid #cce5ef; border-radius: 8px; padding: 7px 10px; color: #008fbc; text-decoration: none; }
 .bi-recalculate { margin-left: auto; border: 1px solid #00a8cc; border-radius: 8px; background: white; color: #008fac; font-weight: 700; padding: 8px 12px; white-space: nowrap; }
 .bi-recalculate:disabled { opacity: .6; cursor: wait; }
+.bi-meta-button { margin-left: auto; border: 1px solid #00a8cc; border-radius: 8px; background: #e8f8fc; color: #008fac; font-weight: 700; padding: 8px 18px; white-space: nowrap; }
+.bi-recalculate-with-meta { margin-left: 0; }
 .bi-recalculate-success { margin-bottom: 14px; padding: 9px 13px; border: 1px solid #a8dec2; border-radius: 9px; background: #ecfbf2; color: #167043; font-size: 13px; }
 .bi-hour-chart svg { display: block; height: auto; margin-top: 8px; }
 .bi-hour-legend { align-items: center; flex-wrap: wrap; }

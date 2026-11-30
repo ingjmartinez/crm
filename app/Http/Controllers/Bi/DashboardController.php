@@ -5,20 +5,29 @@ namespace App\Http\Controllers\Bi;
 use App\Exceptions\LotobetTokenRequiredException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Bi\ConsultarControlHorarioRequest;
+use App\Http\Requests\Bi\ConsultarDetalleEncargadoRequest;
+use App\Http\Requests\Bi\ConsultarEncargadosRequest;
 use App\Http\Requests\Bi\ConsultarVigilanciaHorarioRequest;
 use App\Http\Requests\Bi\GuardarHorarioRequest;
+use App\Http\Requests\Bi\GuardarMinimosEncargadosRequest;
 use App\Http\Requests\Bi\IndexAgenciaTerminalRequest;
 use App\Http\Requests\Bi\RecalcularVentasRequest;
+use App\Jobs\PrecalcularEncargadosJob;
+use App\Models\BiEncargadoConfiguracion;
+use App\Models\BiEncargadoDia;
 use App\Models\BiHorario;
 use App\Models\BiLimiteProducto;
 use App\Models\BiVentaHora;
 use App\Models\BiVentaSnapshot;
 use App\Models\CatalogoJuego;
 use App\Models\VentaOnlinePromedioHistorico;
+use App\Models\ZonaEncargado;
 use App\Services\Bi\AgenciaTerminalCatalogo;
 use App\Services\Bi\AlertasProductos;
 use App\Services\Bi\ControlHorario;
 use App\Services\Bi\IndicadoresBi;
+use App\Services\Bi\PrecalculoEncargados;
+use App\Services\Bi\RendimientoEncargados;
 use App\Services\Bi\ResumenZonaBi;
 use App\Services\Bi\ResumirPremiosDia;
 use App\Services\Bi\ResumirVentasDia;
@@ -35,6 +44,32 @@ use Throwable;
 
 class DashboardController extends Controller
 {
+    public function encargados(ConsultarEncargadosRequest $request, RendimientoEncargados $rendimiento, PrecalculoEncargados $precalculo): JsonResponse
+    {
+        $datos = $precalculo->reporte($request->validated(), $rendimiento);
+
+        return response()->json($datos, ($datos['estado'] ?? 'listo') === 'preparando' ? 202 : 200);
+    }
+
+    public function detalleEncargado(ConsultarDetalleEncargadoRequest $request, PrecalculoEncargados $precalculo): JsonResponse
+    {
+        $datos = $precalculo->detalle($request->validated());
+
+        return response()->json($datos, $datos['estado'] === 'preparando' ? 202 : 200);
+    }
+
+    public function guardarMinimosEncargados(GuardarMinimosEncargadosRequest $request): JsonResponse
+    {
+        BiEncargadoConfiguracion::query()->updateOrCreate(['id' => 1], [
+            ...$request->validated(), 'actualizado_por' => $request->user()?->id,
+        ]);
+
+        return response()->json(['minimos' => BiEncargadoConfiguracion::minimosCompartidos(),
+            'porcentajePago' => BiEncargadoConfiguracion::query()->find(1)?->porcentaje_pago,
+            'distribucion' => BiEncargadoConfiguracion::distribucionCompartida(),
+            'mensaje' => 'Meta guardada para todos los usuarios.']);
+    }
+
     public function guardarHorario(GuardarHorarioRequest $request): RedirectResponse
     {
         $data = $request->validated();
@@ -122,6 +157,12 @@ class DashboardController extends Controller
             'alertasProductos' => fn () => $alertasProductos->resumir($lecturas->last(), $snapshot, $datosZona['terminales'] ?? null),
             'menuUrl' => route('dashboard.index'),
             'biUrl' => route('bi.index', [], false),
+            'encargadosUrl' => route('bi.encargados', [], false),
+            'encargadosMinimosUrl' => route('bi.encargados.minimos', [], false),
+            'encargadosDetalleUrl' => route('bi.encargados.detalle', [], false),
+            'encargadosDisponibles' => fn () => ZonaEncargado::query()
+                ->where('puesto', 'encargado')->whereNotNull('empleado_id')
+                ->orderBy('nombre')->get(['id', 'nombre', 'apellido']),
             'controlHorarioUrl' => route('bi.control-horario', [], false),
             'vigilanciaHorarioUrl' => route('bi.vigilancia-horario', [], false),
             'generarTokenLotobetUrl' => route('token.generate', [], false),
@@ -134,6 +175,7 @@ class DashboardController extends Controller
             'terminales' => fn () => $catalogo->paginar($busqueda, $zona, $empresa, $ruta, $snapshot),
             'horaVentasCatalogo' => $snapshot?->hora,
             'terminalesSinVentas' => $sinVentas,
+            'encargadosTerminalesHoy' => fn () => $catalogo->encargadosHoy($sinVentas, $empresa, $ruta),
             'zonas' => fn () => $catalogo->zonas($empresa),
             'zonaSeleccionada' => $zona,
             'empresas' => fn () => $catalogo->empresas(),
@@ -198,7 +240,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function recalcular(RecalcularVentasRequest $request, ResumirVentasDia $resumidorVentas, ResumirPremiosDia $resumidorPremios): RedirectResponse
+    public function recalcular(RecalcularVentasRequest $request, ResumirVentasDia $resumidorVentas, ResumirPremiosDia $resumidorPremios, PrecalculoEncargados $precalculo): RedirectResponse
     {
         $desde = CarbonImmutable::parse($request->validated('desde'));
         $hasta = CarbonImmutable::parse($request->validated('hasta'));
@@ -206,15 +248,27 @@ class DashboardController extends Controller
         $cantidad = 0;
 
         for ($dia = $desde; $dia->lessThanOrEqualTo($ultimoDiaCerrado); $dia = $dia->addDay()) {
-            $resumidorVentas->resumir($dia);
-            $resumidorPremios->resumir($dia);
+            if ($request->validated('vista') !== 'encargados') {
+                $resumidorVentas->resumir($dia);
+                $resumidorPremios->resumir($dia);
+            }
             $cantidad++;
+        }
+
+        if (app()->environment('local')) {
+            $precalculo->generarRango($desde, $ultimoDiaCerrado, true);
+        } else {
+            BiEncargadoDia::query()->whereBetween('fecha', [$desde->toDateString(), $ultimoDiaCerrado->toDateString()])
+                ->update(['version_horarios' => 'pendiente']);
+            PrecalcularEncargadosJob::dispatch($desde->toDateString(), $ultimoDiaCerrado->toDateString(), true);
         }
 
         return redirect()->route('bi.index', [
             'desde' => $desde->toDateString(),
             'hasta' => $hasta->toDateString(),
-        ])->with('biRecalculo', "Se recalcularon {$cantidad} día(s) desde ventas y premios.");
+        ])->with('biRecalculo', $request->validated('vista') === 'encargados'
+            ? "Se actualizaron {$cantidad} día(s) del informe de encargados."
+            : "Se recalcularon {$cantidad} día(s) desde ventas y premios.");
     }
 
     private function ventaProductoSemanaAnterior(string $productoId, CarbonImmutable $dia): ?float

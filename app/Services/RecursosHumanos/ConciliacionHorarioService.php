@@ -24,8 +24,11 @@ class ConciliacionHorarioService
         return $digitos === '' ? '' : (ltrim($digitos, '0') ?: '0');
     }
 
-    /** @return Collection<string, Collection<int, array<string, mixed>>> */
-    public function actividad(string $desde, string $hasta): Collection
+    /**
+     * @param  array<int, string>|null  $terminales
+     * @return Collection<string, Collection<int, array<string, mixed>>>
+     */
+    public function actividad(string $desde, string $hasta, ?array $terminales = null): Collection
     {
         $filas = collect();
         $fechasImportadas = collect($this->fechasPreferidas($desde, $hasta));
@@ -33,7 +36,11 @@ class ConciliacionHorarioService
             if (! Schema::hasTable($tabla)) {
                 continue;
             }
+            if ($tabla === 'nomina_domingo_ventas' && $fechasImportadas->count() === (int) CarbonImmutable::parse($desde)->diffInDays(CarbonImmutable::parse($hasta)) + 1) {
+                continue;
+            }
             $ventas = DB::table($tabla)->whereBetween('fecha_transaccion', [$desde.' 00:00:00', $hasta.' 23:59:59'])
+                ->when($terminales !== null, fn (Builder $query) => $query->whereIn(DB::raw('CAST(terminal AS UNSIGNED)'), $terminales))
                 ->where(fn (Builder $query): Builder => $query->whereNull('tipo')->orWhereNull('estatus')->orWhere('tipo', '<>', 'Recargas')->orWhere('estatus', '<>', 'Pendiente'))
                 ->select(['usuario_venta', 'terminal'])
                 ->selectRaw('DATE(fecha_transaccion) AS fecha, MIN(fecha_transaccion) AS primera, MAX(fecha_transaccion) AS ultima, COUNT(*) AS cantidad')

@@ -940,7 +940,7 @@
                         @if($sidebarUser->can('mantenimiento.view') || $allowedViewModules->contains('mantenimiento'))
                             <li class="nav-item">
                                 <a href="{{ route('mantenimiento.index') }}"
-                                    class="nav-link menu-link {{ request()->is('mantenimiento*') || request()->is('agencias*') || request()->is('usuarios*') || request()->is('coordinador-operador*') || request()->is('roles*') || request()->is('permissions*') ? 'active' : '' }}">
+                                    class="nav-link menu-link {{ request()->is('mantenimiento*') || request()->is('agencias*') || request()->is('usuarios*') || request()->is('coordinador-operador*') || request()->is('zona-encargados*') || request()->is('roles*') || request()->is('permissions*') ? 'active' : '' }}">
                                     <i class="ri-settings-2-line"></i> <span data-key="t-apps">Mantenimientos</span>
                                 </a>
                             </li>

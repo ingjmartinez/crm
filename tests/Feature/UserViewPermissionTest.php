@@ -256,6 +256,38 @@ class UserViewPermissionTest extends TestCase
         ])->assertInvalid(['password']);
     }
 
+    public function test_zone_permissions_are_independent_from_coordinator_permissions(): void
+    {
+        Permission::findOrCreate('coordinador_operador.view', 'web');
+        Permission::findOrCreate('zona_encargados.view', 'web');
+        $user = $this->user('zonas@example.com');
+        $user->givePermissionTo('coordinador_operador.view');
+        $this->actingAs($user);
+        $this->getJson('/zona-encargados/empleados')->assertForbidden();
+        $this->postJson('/zona-encargados/zonas')->assertForbidden();
+
+        $user->revokePermissionTo('coordinador_operador.view');
+        $user->givePermissionTo('zona_encargados.view');
+        $this->getJson('/zona-encargados/empleados')->assertUnprocessable();
+        $this->postJson('/zona-encargados/zonas')->assertUnprocessable();
+        $this->getJson('/coordinador-operador/empleados')->assertForbidden();
+        $this->get('/zona-encargados/auditoria')->assertForbidden();
+    }
+
+    public function test_zone_seeder_grants_only_administrative_roles_without_copying_data(): void
+    {
+        Role::findOrCreate('admin', 'web');
+        Role::findOrCreate('admin2', 'web');
+        $this->seed(\Database\Seeders\ZonaEncargadoSeeder::class);
+        $this->seed(\Database\Seeders\ZonaEncargadoSeeder::class);
+
+        foreach (['superadmin', 'admin', 'admin2'] as $name) {
+            $this->assertTrue(Role::findByName($name, 'web')->hasPermissionTo('zona_encargados.view'));
+        }
+
+        $this->assertFalse(Role::findByName('rh', 'web')->hasPermissionTo('zona_encargados.view'));
+    }
+
     private function user(string $email): User
     {
         return User::query()->create(['name' => 'Usuario', 'email' => $email, 'password' => 'password']);

@@ -550,6 +550,17 @@ return [
                 'tags' => ['coordinador', 'operador', 'agencias'],
                 'activo' => true,
             ],
+
+            [
+                'nombre' => 'Zona encargados',
+                'descripcion' => 'Gestiona encargados y sus agencias por zona para el seguimiento de rendimiento.',
+                'url' => '/zona-encargados',
+                'icono' => 'ri-group-line',
+                'categoria' => 'Operadores',
+                'tags' => ['zonas', 'encargados', 'agencias', 'rendimiento'],
+                'permission' => 'zona_encargados.view',
+                'activo' => true,
+            ],
             [
                 'nombre' => 'Roles',
                 'descripcion' => 'Gestiona roles de seguridad y permisos asociados.',

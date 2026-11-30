@@ -77,6 +77,7 @@ class RolePermissionSeeder extends Seeder
             'agencias.asistencia_comparativa.view',
             'catalogo_juegos.view',
             'coordinador_operador.view',
+            'zona_encargados.view',
             'comercial.resumen.view',
             'comercial.kpi_ventas.view',
             'comercial.kpi_ventas_v.view',

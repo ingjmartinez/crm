@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Agencia extends Model
@@ -48,6 +49,11 @@ class Agencia extends Model
                         ->whereRaw('UPPER(TRIM(empresa)) = ?', ['GRUPO JOSELITO']);
                 });
         });
+    }
+
+    public function encargadosZona(): BelongsToMany
+    {
+        return $this->belongsToMany(ZonaEncargado::class, 'zona_encargado_agencia', 'agencia_id', 'zona_encargado_id')->withTimestamps();
     }
 
     public function coordinadoresOperadores()

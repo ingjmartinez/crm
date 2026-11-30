@@ -5,8 +5,10 @@ namespace App\Services\Bi;
 use App\Models\Agencia;
 use App\Models\BiVentaHora;
 use App\Models\BiVentaSnapshot;
+use App\Models\ZonaEncargado;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
 
 class AgenciaTerminalCatalogo
@@ -76,6 +78,34 @@ class AgenciaTerminalCatalogo
                 'terminal' => ltrim(trim((string) $agencia->terminal), '0') ?: '0',
                 'nombre' => (string) ($agencia->nombre_agencia ?: $agencia->agencia ?: $agencia->terminal),
             ])->unique('terminal')->sortBy('terminal', SORT_NATURAL)->values()->all();
+    }
+
+    /**
+     * @param  array<int, array{terminal: string, nombre: string}>|null  $sinVentas
+     * @return array<int, array{id: int, nombre: string, cantidadTerminales: int, terminalesSinVentas: array|null}>
+     */
+    public function encargadosHoy(?array $sinVentas, ?string $empresa = null, ?string $ruta = null): array
+    {
+        $sinVentaPorTerminal = $sinVentas === null ? null : array_column($sinVentas, null, 'terminal');
+
+        return ZonaEncargado::query()->where('puesto', 'encargado')->whereNotNull('empleado_id')
+            ->with(['agencias' => fn (BelongsToMany $relacion) => $relacion->lotobet()->where('estatus', 1)
+                ->whereNotNull('terminal')->whereRaw("TRIM(terminal) <> ''")
+                ->when($empresa, fn (Builder $query): Builder => $query->where('empresa', $empresa))
+                ->when($ruta, fn (Builder $query): Builder => $query->where('ruta', $ruta))])
+            ->orderBy('nombre')->get()->map(function (ZonaEncargado $encargado) use ($sinVentaPorTerminal): array {
+                $terminales = $encargado->agencias->map(fn (Agencia $agencia): string => ltrim(trim((string) $agencia->terminal), '0') ?: '0')
+                    ->unique()->sort(SORT_NATURAL)->values();
+
+                return [
+                    'id' => $encargado->id,
+                    'nombre' => trim($encargado->nombre.' '.$encargado->apellido),
+                    'cantidadTerminales' => $terminales->count(),
+                    'terminalesSinVentas' => $sinVentaPorTerminal === null ? null : $terminales
+                        ->filter(fn (string $terminal): bool => isset($sinVentaPorTerminal[$terminal]))
+                        ->map(fn (string $terminal): array => $sinVentaPorTerminal[$terminal])->values()->all(),
+                ];
+            })->all();
     }
 
     /**

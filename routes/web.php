@@ -102,6 +102,8 @@ use App\Http\Controllers\ValidadorIncentivoController;
 use App\Http\Controllers\VentaFlashController;
 use App\Http\Controllers\VentasController;
 use App\Http\Controllers\VentasProductosController;
+use App\Http\Controllers\ZonaController;
+use App\Http\Controllers\ZonaEncargadoController;
 use App\Http\Controllers\ZonaGeograficaController;
 use Illuminate\Support\Facades\Route;
 
@@ -132,6 +134,9 @@ Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureV
     Route::get('/bi', [BiDashboardController::class, 'index'])
         ->middleware(\App\Http\Middleware\HandleBiInertiaRequests::class)
         ->name('bi.index');
+    Route::get('/bi/encargados', [BiDashboardController::class, 'encargados'])->name('bi.encargados');
+    Route::post('/bi/encargados/minimos', [BiDashboardController::class, 'guardarMinimosEncargados'])->name('bi.encargados.minimos');
+    Route::get('/bi/encargados/detalle', [BiDashboardController::class, 'detalleEncargado'])->name('bi.encargados.detalle');
     Route::get('/bi/control-horario', [BiDashboardController::class, 'controlHorario'])
         ->name('bi.control-horario');
     Route::get('/bi/vigilancia-horario', [BiDashboardController::class, 'vigilanciaHorario'])
@@ -661,6 +666,24 @@ Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureV
     Route::resource('coordinador-operador', CoordinadorOperadorController::class)->except(['show', 'edit']);
     Route::post('coordinador-operador/{coordinador_operador}/asignar-agencias', [CoordinadorOperadorController::class, 'asignarAgencias'])
         ->name('coordinador-operador.asignar-agencias');
+
+    Route::post('zona-encargados/zonas', [ZonaController::class, 'store'])->name('zona-encargados.zonas.store');
+    Route::put('zona-encargados/zonas/{zona}', [ZonaController::class, 'update'])->name('zona-encargados.zonas.update');
+    Route::delete('zona-encargados/zonas/{zona}', [ZonaController::class, 'destroy'])->name('zona-encargados.zonas.destroy');
+    Route::get('zona-encargados/empleados', [ZonaEncargadoController::class, 'empleados'])
+        ->name('zona-encargados.empleados');
+    Route::get('zona-encargados/exportar/excel', [ZonaEncargadoController::class, 'export'])
+        ->name('zona-encargados.export');
+    Route::get('zona-encargados/{zona_encargado}/agencias/excel', [ZonaEncargadoController::class, 'exportarAgencias'])
+        ->name('zona-encargados.agencias.export');
+    Route::post('zona-encargados/{zona_encargado}/intercambiar', [ZonaEncargadoController::class, 'intercambiar'])
+        ->name('zona-encargados.intercambiar');
+    Route::get('zona-encargados/auditoria', [ZonaEncargadoController::class, 'auditoria'])
+        ->middleware('role:superadmin|admin2')
+        ->name('zona-encargados.auditoria');
+    Route::resource('zona-encargados', ZonaEncargadoController::class)->except(['show', 'edit']);
+    Route::post('zona-encargados/{zona_encargado}/asignar-agencias', [ZonaEncargadoController::class, 'asignarAgencias'])
+        ->name('zona-encargados.asignar-agencias');
 
     Route::resource('roles', RoleController::class)->except(['show']);
     Route::resource('permissions', PermissionController::class)->except(['show']);
