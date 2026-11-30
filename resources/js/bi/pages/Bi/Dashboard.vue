@@ -6,12 +6,14 @@ import { cantidadTerminalesAl80, limitesTerminalesAl80 } from '../../terminales-
 import { compareHourlySales } from '../../hourly-comparison.js';
 import { paginateEntries, rankLiveEntries } from '../../entry-rankings.js';
 import EncargadosPanel from './EncargadosPanel.vue';
+import DiaEnCursoEncargados from './DiaEnCursoEncargados.vue';
 
 const props = defineProps({
     modulo: { type: String, required: true },
     menuUrl: { type: String, required: true },
     biUrl: { type: String, required: true },
     encargadosUrl: { type: String, required: true },
+    diaEncargadosUrl: { type: String, required: true },
     encargadosMinimosUrl: { type: String, required: true },
     encargadosDetalleUrl: { type: String, required: true },
     encargadosDisponibles: { type: Array, default: () => [] },
@@ -711,10 +713,11 @@ function recalcularVentas() {
             <div v-if="activeTab === 'metricas'" class="bi-notice"><b>BI EN CONSTRUCCIÓN</b> Algunas métricas esperan sus fuentes.</div>
             <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && activeTab !== 'encargados' && ventasPorCategoria.diasSinDatos" class="bi-period-error" role="status">Faltan {{ ventasPorCategoria.diasSinDatos }} día(s) de datos históricos en este período. El total mostrado es parcial.</div>
             <div v-if="activeTab !== 'productos' && activeTab !== 'limites' && activeTab !== 'encargados' && includesToday" class="bi-notice">El día en curso se muestra arriba. Los gráficos históricos usan días cerrados hasta ayer.</div>
-            <div v-if="activeTab === 'encargados'" class="bi-heading"><h1>Encargados — {{ [empresaSeleccionada, rutaSeleccionada].filter(Boolean).join(' · ') || 'Todas las empresas y rutas' }}</h1><p>Metas diarias y del período, ventas y días de cumplimiento. El bloque Día en curso muestra las ventas de hoy por empresa y ruta.</p></div>
+            <div v-if="activeTab === 'encargados'" class="bi-heading"><h1>Encargados — {{ [empresaSeleccionada, rutaSeleccionada].filter(Boolean).join(' · ') || 'Todas las empresas y rutas' }}</h1><p>Metas diarias y del período, ventas y días de cumplimiento. El bloque Día en curso encargados muestra las ventas de hoy por encargado, empresa y ruta.</p></div>
             <template v-if="activeTab === 'dashboard' || activeTab === 'encargados'">
                 <div :class="{ 'bi-encargados-blocks': activeTab === 'encargados' }">
-                <section class="bi-panel bi-today">
+                <DiaEnCursoEncargados v-if="activeTab === 'encargados'" :url="diaEncargadosUrl" :empresa="empresaSeleccionada" :ruta="rutaSeleccionada" :encargado="encargadoFiltro" :revision="revisionEncargados" />
+                <section v-if="activeTab === 'dashboard'" class="bi-panel bi-today">
                     <div class="bi-title"><h2>DÍA EN CURSO <em>PARCIAL</em></h2><span>Lecturas horarias de LotoBet · {{ fechaLecturas }} · {{ lecturasPorHora.length }} lecturas hoy</span></div>
                     <div class="bi-today-body">
                         <div class="bi-today-cards">

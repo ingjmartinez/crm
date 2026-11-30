@@ -135,6 +135,7 @@ Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureV
         ->middleware(\App\Http\Middleware\HandleBiInertiaRequests::class)
         ->name('bi.index');
     Route::get('/bi/encargados', [BiDashboardController::class, 'encargados'])->name('bi.encargados');
+    Route::get('/bi/encargados/dia-en-curso', [BiDashboardController::class, 'diaEncargados'])->name('bi.encargados.dia');
     Route::post('/bi/encargados/minimos', [BiDashboardController::class, 'guardarMinimosEncargados'])->name('bi.encargados.minimos');
     Route::get('/bi/encargados/detalle', [BiDashboardController::class, 'detalleEncargado'])->name('bi.encargados.detalle');
     Route::get('/bi/control-horario', [BiDashboardController::class, 'controlHorario'])

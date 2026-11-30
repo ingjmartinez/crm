@@ -1024,6 +1024,56 @@ class BiModuleTest extends TestCase
         $this->assertSame(0, $catalogo->encargadosHoy([], 'Grupo Joselito', 'R2')[0]['cantidadTerminales']);
     }
 
+    public function test_managers_current_day_chart_filters_assignments_and_comparison_without_changing_dashboard(): void
+    {
+        $ana = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
+        $luis = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 2]);
+        foreach ([['0001', 'A', 'R1', $ana], ['002', 'A', 'R2', $ana], ['3', 'B', 'R1', $luis], ['4', 'A', 'R1', null]] as [$terminal, $empresa, $ruta, $encargado]) {
+            $agencia = Agencia::query()->create(['terminal' => $terminal, 'empresa' => $empresa, 'ruta' => $ruta, 'sistema' => 'LOTOBET', 'estatus' => 1]);
+            $encargado?->agencias()->attach($agencia);
+        }
+        DB::table('catalogo_juegos')->insert(['producto_id' => '1', 'tipo' => 'Tradicional']);
+        BiVentaHora::factory()->create(['fecha' => today()->toDateString(), 'hora' => 9,
+            'tradicional_acumulado' => 1000, 'no_tradicional_acumulado' => 0, 'externas_acumulado' => 0, 'recargas_acumulado' => 0, 'otros_acumulado' => 0,
+            'productos_terminales' => ['1' => ['1' => 100], '0002' => ['1' => 200], '3' => ['1' => 300], '4' => ['1' => 400]]]);
+        BiVentaHora::factory()->create(['fecha' => today()->subDays(7)->toDateString(), 'hora' => 9,
+            'productos_terminales' => ['1' => ['1' => 50], '2' => ['1' => 100], '3' => ['1' => 150]]]);
+        BiVentaHora::factory()->create(['fecha' => today()->toDateString(), 'hora' => 10, 'productos_terminales' => null]);
+        $this->withoutMiddleware();
+        $url = route('bi.encargados.dia');
+        $this->getJson($url)->assertOk()->assertJsonPath('cantidadTerminales', 3)
+            ->assertJsonPath('lecturasPorHora.0.total', 600)->assertJsonCount(1, 'lecturasPorHora');
+        $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()
+            ->assertJsonPath('cantidadTerminales', 2)->assertJsonPath('lecturasPorHora.0.total', 300)
+            ->assertJsonPath('lecturasSemanaAnterior.0.total', 150)
+            ->assertJsonPath('rutasConMasVenta.0.nombre', 'R2')->assertJsonPath('rutasConMasVenta.0.monto', 200);
+        $this->getJson($url.'?encargado_id='.$ana->id.'&empresa=A&ruta=R1')->assertOk()
+            ->assertJsonPath('cantidadTerminales', 1)->assertJsonPath('lecturasPorHora.0.total', 100)
+            ->assertJsonPath('lecturasSemanaAnterior.0.total', 50)->assertJsonPath('metaDiaria', null);
+        $this->getJson($url.'?encargado_id='.$ana->id.'&empresa=B')->assertOk()
+            ->assertJsonPath('cantidadTerminales', 0)->assertJsonPath('lecturasPorHora.0.total', 0);
+        $this->getJson($url.'?encargado_id=999999')->assertUnprocessable()->assertJsonValidationErrors('encargado_id');
+        $this->getJson($url.'?encargado_id=abc')->assertUnprocessable()->assertJsonValidationErrors('encargado_id');
+        $this->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'Bi/Dashboard',
+            'X-Inertia-Partial-Data' => 'lecturasPorHora'])->get(route('bi.index'))
+            ->assertOk()->assertJsonPath('props.lecturasPorHora.0.total', 1000);
+        $mes = CarbonImmutable::today()->subMonthNoOverflow()->startOfMonth();
+        DB::table('ventas_online_promedios_historicos')->insert([
+            'tipo_categoria' => 'tradicional', 'monto_promedio' => 9999,
+            'meses_incluidos' => json_encode([$mes->format('Y-m')]),
+        ]);
+        DB::table('vt_usuarios_bet')->insert([
+            'agencia_id' => '1', 'producto_id' => '1', 'tipo' => 'Tradicional',
+            'monto' => $mes->daysInMonth * 100, 'fecha' => $mes->toDateTimeString(),
+        ]);
+        $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()->assertJsonPath('metaDiaria', 100);
+        $this->getJson($url.'?encargado_id='.$luis->id)->assertOk()->assertJsonPath('metaDiaria', 0);
+        BiVentaHora::query()->delete();
+        $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()
+            ->assertJsonPath('lecturasPorHora', [])->assertJsonPath('lecturasSemanaAnterior', [])
+            ->assertJsonPath('rutasConMasVenta', []);
+    }
+
     public function test_filtered_zero_sales_card_counts_unique_nonempty_terminals_and_preserves_unavailable_sales(): void
     {
         foreach ([' 001 ', '1', ' 002 ', '2', null, '', '   '] as $terminal) {

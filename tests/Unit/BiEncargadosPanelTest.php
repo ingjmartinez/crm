@@ -7,6 +7,67 @@ use Symfony\Component\Process\Process;
 
 class BiEncargadosPanelTest extends TestCase
 {
+    public function test_independent_current_day_chart_reloads_on_manager_changes_and_ignores_stale_responses(): void
+    {
+        $script = <<<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { computed, ref, reactive, watch, nextTick, effectScope } from 'vue';
+const file = process.argv[1];
+const { compareHourlySales } = await import(pathToFileURL(file.replace('pages/Bi/DiaEnCursoEncargados.vue', 'hourly-comparison.js')));
+const source = readFileSync(file, 'utf8');
+assert.ok(source.includes('DÍA EN CURSO ENCARGADOS'));
+const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*;$/gm, '');
+const props = reactive({ url: '/bi/encargados/dia-en-curso', empresa: '', ruta: '', encargado: '', revision: 0 });
+const pending = [];
+const fetch = (url, options) => new Promise(resolve => pending.push({ url, options, resolve }));
+let cleanup;
+const scope = effectScope();
+const panel = scope.run(() => new Function('computed', 'ref', 'watch', 'onMounted', 'onUnmounted', 'defineProps', 'compareHourlySales', 'fetch', script + '\nreturn { datos, hourlyCards, hourlyChart, promedioHistoricoVentas, error, cargando };')(
+    computed, ref, watch, () => {}, callback => { cleanup = callback; }, () => props, compareHourlySales, fetch,
+));
+assert.equal(pending.length, 1);
+props.encargado = '2';
+props.empresa = 'A';
+props.ruta = 'R1';
+await nextTick();
+assert.equal(pending.length, 2);
+assert.equal(pending[0].options.signal.aborted, true);
+const query = new URL(pending[1].url, 'http://localhost').searchParams;
+assert.equal(query.get('encargado_id'), '2');
+assert.equal(query.get('empresa'), 'A');
+assert.equal(query.get('ruta'), 'R1');
+const data = { lecturasPorHora: [{ hora: 9, total: 200, tradicional: 200, noTradicional: 0 }], lecturasSemanaAnterior: [{ hora: 9, total: 100 }], metaDiaria: 400 };
+pending[1].resolve({ ok: true, json: async () => data });
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(panel.hourlyChart.value.points[0].total, 200);
+assert.equal(panel.hourlyChart.value.previousPoints[0].total, 100);
+assert.equal(panel.promedioHistoricoVentas.value.porcentaje, 50);
+assert.equal(panel.hourlyCards.value[0].value, 'DOP 200');
+pending[0].resolve({ ok: true, json: async () => ({ lecturasPorHora: [{ hora: 9, total: 999 }] }) });
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(panel.hourlyChart.value.points[0].total, 200);
+props.encargado = '';
+await nextTick();
+assert.equal(new URL(pending[2].url, 'http://localhost').searchParams.has('encargado_id'), false);
+assert.equal(panel.datos.value, null);
+pending[2].resolve({ ok: false, json: async () => ({ errors: { encargado_id: ['Encargado inválido'] } }) });
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(panel.error.value, 'Encargado inválido');
+assert.equal(panel.cargando.value, false);
+globalThis.window = { clearInterval() {} };
+cleanup();
+assert.equal(pending[2].options.signal.aborted, true);
+scope.stop();
+JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script,
+            dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/DiaEnCursoEncargados.vue']);
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
     public function test_managers_show_all_terminal_card_rows_without_clipping(): void
     {
         $script = <<<'JS'
@@ -23,7 +84,7 @@ function visit(node) {
 }
 visit(parse(template));
 assert.ok(blocks);
-const children = blocks.children.filter(node => node.type === 1);
+const children = blocks.children.filter(node => node.type === 1 && node.tag !== 'DiaEnCursoEncargados');
 assert.equal(children.length, 2);
 assert.equal(children[0].tag, 'section');
 for (const child of children) {
@@ -159,7 +220,9 @@ function visit(node, ancestors = []) {
     for (const child of node.children ?? []) visit(child, current);
 }
 visit(parse(template));
-assert.deepEqual(conditions.get('bi-today'), ["activeTab === 'dashboard' || activeTab === 'encargados'"]);
+assert.deepEqual(conditions.get('bi-today'), ["activeTab === 'dashboard' || activeTab === 'encargados'", "activeTab === 'dashboard'"]);
+assert.ok(parent.includes(`<DiaEnCursoEncargados v-if="activeTab === 'encargados'"`));
+assert.ok(parent.includes(':encargado="encargadoFiltro"'));
 for (const name of ['bi-sales-types', 'bi-dashboard-layout', 'bi-catalog-panel']) {
     assert.ok(conditions.get(name).includes("activeTab === 'dashboard'"), name + ' debe permanecer solo en Dashboard');
 }

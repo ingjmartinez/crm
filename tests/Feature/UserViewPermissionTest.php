@@ -204,6 +204,17 @@ class UserViewPermissionTest extends TestCase
         $this->get('/login')->assertRedirect('/bi');
     }
 
+    public function test_managers_current_day_requires_bi_permission(): void
+    {
+        Permission::findOrCreate('dashboard.bi.view', 'web');
+        $user = $this->user('dia-encargados@example.com');
+        $this->mock(\App\Services\Bi\DiaEnCursoEncargados::class)->shouldReceive('consultar')->once()->with([])
+            ->andReturn(['lecturasPorHora' => []]);
+        $this->actingAs($user)->getJson(route('bi.encargados.dia'))->assertForbidden();
+        $user->givePermissionTo('dashboard.bi.view');
+        $this->getJson(route('bi.encargados.dia'))->assertOk();
+    }
+
     public function test_login_uses_allowed_intended_path_and_rejects_forbidden_one(): void
     {
         Permission::findOrCreate('dashboard.bi.view', 'web');

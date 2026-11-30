@@ -6,6 +6,7 @@ use App\Exceptions\LotobetTokenRequiredException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Bi\ConsultarControlHorarioRequest;
 use App\Http\Requests\Bi\ConsultarDetalleEncargadoRequest;
+use App\Http\Requests\Bi\ConsultarDiaEncargadosRequest;
 use App\Http\Requests\Bi\ConsultarEncargadosRequest;
 use App\Http\Requests\Bi\ConsultarVigilanciaHorarioRequest;
 use App\Http\Requests\Bi\GuardarHorarioRequest;
@@ -25,6 +26,7 @@ use App\Models\ZonaEncargado;
 use App\Services\Bi\AgenciaTerminalCatalogo;
 use App\Services\Bi\AlertasProductos;
 use App\Services\Bi\ControlHorario;
+use App\Services\Bi\DiaEnCursoEncargados;
 use App\Services\Bi\IndicadoresBi;
 use App\Services\Bi\PrecalculoEncargados;
 use App\Services\Bi\RendimientoEncargados;
@@ -44,6 +46,11 @@ use Throwable;
 
 class DashboardController extends Controller
 {
+    public function diaEncargados(ConsultarDiaEncargadosRequest $request, DiaEnCursoEncargados $dia): JsonResponse
+    {
+        return response()->json($dia->consultar($request->validated()));
+    }
+
     public function encargados(ConsultarEncargadosRequest $request, RendimientoEncargados $rendimiento, PrecalculoEncargados $precalculo): JsonResponse
     {
         $datos = $precalculo->reporte($request->validated(), $rendimiento);
@@ -158,6 +165,7 @@ class DashboardController extends Controller
             'menuUrl' => route('dashboard.index'),
             'biUrl' => route('bi.index', [], false),
             'encargadosUrl' => route('bi.encargados', [], false),
+            'diaEncargadosUrl' => route('bi.encargados.dia', [], false),
             'encargadosMinimosUrl' => route('bi.encargados.minimos', [], false),
             'encargadosDetalleUrl' => route('bi.encargados.detalle', [], false),
             'encargadosDisponibles' => fn () => ZonaEncargado::query()
