@@ -9,6 +9,7 @@ use App\Models\VtUsuarioBet;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class DiaEnCursoEncargados
 {
@@ -93,12 +94,17 @@ class DiaEnCursoEncargados
         $inicio = CarbonImmutable::parse($meses[0].'-01')->startOfMonth();
         $fin = CarbonImmutable::parse(end($meses).'-01')->endOfMonth();
         $codigos = $agencias->pluck('terminal')->merge($agencias->map(fn (Agencia $agencia): string => $this->terminal($agencia->terminal)))->uniqueStrict()->all();
-        $filas = VtUsuarioBet::query()->whereIn('agencia_id', $codigos)
-            ->whereBetween('fecha', [$inicio->toDateTimeString(), $fin->endOfDay()->toDateTimeString()])
-            ->select('producto_id', 'tipo')->selectRaw('SUM(monto) as monto')->groupBy('producto_id', 'tipo')->get();
-        $total = $filas->filter(fn (VtUsuarioBet $venta): bool => in_array($this->clasificador->categoria($venta->toArray()), ['tradicional', 'no_tradicional'], true))->sum('monto');
+        sort($codigos, SORT_STRING);
+        $clave = 'bi:dia-encargados:meta:'.hash('sha256', json_encode([$meses, $codigos], JSON_THROW_ON_ERROR));
 
-        return round($total / $inicio->diffInDays($fin->addDay()->startOfDay()), 2);
+        return Cache::remember($clave, now()->endOfDay(), function () use ($codigos, $inicio, $fin): float {
+            $filas = VtUsuarioBet::query()->whereIn('agencia_id', $codigos)
+                ->whereBetween('fecha', [$inicio->toDateTimeString(), $fin->endOfDay()->toDateTimeString()])
+                ->select('producto_id', 'tipo')->selectRaw('SUM(monto) as monto')->groupBy('producto_id', 'tipo')->get();
+            $total = $filas->filter(fn (VtUsuarioBet $venta): bool => in_array($this->clasificador->categoria($venta->toArray()), ['tradicional', 'no_tradicional'], true))->sum('monto');
+
+            return round($total / $inicio->diffInDays($fin->addDay()->startOfDay()), 2);
+        });
     }
 
     private function terminal(int|string $terminal): string

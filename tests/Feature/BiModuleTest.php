@@ -1079,6 +1079,46 @@ class BiModuleTest extends TestCase
             ->assertJsonPath('rutasConMasVenta', []);
     }
 
+    public function test_managers_daily_goal_cache_varies_by_months_and_terminals_and_expires_at_midnight(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 15:00:00'));
+        config(['cache.default' => 'array']);
+        $ana = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
+        $luis = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 2]);
+        foreach ([['1', $ana], ['2', $luis]] as [$terminal, $encargado]) {
+            $agencia = Agencia::query()->create(['terminal' => $terminal, 'empresa' => 'A', 'ruta' => 'R1', 'sistema' => 'LOTOBET', 'estatus' => 1]);
+            $encargado->agencias()->attach($agencia);
+        }
+        DB::table('ventas_online_promedios_historicos')->insert([
+            'tipo_categoria' => 'tradicional', 'monto_promedio' => 9999, 'meses_incluidos' => '["2026-10"]',
+        ]);
+        DB::table('vt_usuarios_bet')->insert([
+            ['agencia_id' => '1', 'producto_id' => '1', 'tipo' => 'Tradicional', 'monto' => 3100, 'fecha' => '2026-10-01 00:00:00'],
+            ['agencia_id' => '2', 'producto_id' => '1', 'tipo' => 'Tradicional', 'monto' => 6200, 'fecha' => '2026-10-01 00:00:00'],
+        ]);
+        $service = app(\App\Services\Bi\DiaEnCursoEncargados::class);
+        DB::enableQueryLog();
+        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id, 'empresa' => 'A', 'ruta' => 'R1'])['metaDiaria']);
+        $this->assertSame(200.0, $service->consultar(['encargado_id' => $luis->id])['metaDiaria']);
+        $this->assertSame(300.0, $service->consultar([])['metaDiaria']);
+        $sumQueries = fn (): int => collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'SUM(monto) as monto'))->count();
+        $this->assertSame(3, $sumQueries());
+        DB::table('ventas_online_promedios_historicos')->update(['meses_incluidos' => '["2026-09"]']);
+        $this->assertSame(0.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertSame(0.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertSame(4, $sumQueries());
+        DB::table('ventas_online_promedios_historicos')->update(['meses_incluidos' => '["2026-10"]']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 23:59:59'));
+        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertSame(4, $sumQueries());
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:01'));
+        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertSame(5, $sumQueries());
+        DB::disableQueryLog();
+        $this->travelBack();
+    }
+
     public function test_filtered_zero_sales_card_counts_unique_nonempty_terminals_and_preserves_unavailable_sales(): void
     {
         foreach ([' 001 ', '1', ' 002 ', '2', null, '', '   '] as $terminal) {

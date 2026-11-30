@@ -26,13 +26,16 @@ const promedioHistoricoVentas = computed(() => {
     const ventaHoy = Number(hourlyLatest.value.tradicional) + Number(hourlyLatest.value.noTradicional);
     return { promedio, porcentaje: ventaHoy / promedio * 100 };
 });
-async function cargar() {
-    consulta?.abort();
+async function cargar({ silenciosa = false } = {}) {
+    if (silenciosa && consulta) return;
+    if (!silenciosa) consulta?.abort();
     const actual = new AbortController();
     consulta = actual;
     cargando.value = true;
-    error.value = '';
-    datos.value = null;
+    if (!silenciosa) {
+        error.value = '';
+        datos.value = null;
+    }
     try {
         const parametros = new URLSearchParams();
         if (props.empresa) parametros.set('empresa', props.empresa);
@@ -43,16 +46,22 @@ async function cargar() {
         });
         const resultado = await respuesta.json();
         if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || 'No se pudo consultar el día en curso de encargados.');
-        if (consulta === actual) datos.value = resultado;
+        if (consulta === actual) {
+            datos.value = resultado;
+            error.value = '';
+        }
     } catch (fallo) {
-        if (fallo.name !== 'AbortError' && consulta === actual) error.value = fallo.message;
+        if (!silenciosa && fallo.name !== 'AbortError' && consulta === actual) error.value = fallo.message;
     } finally {
-        if (consulta === actual) cargando.value = false;
+        if (consulta === actual) {
+            cargando.value = false;
+            consulta = null;
+        }
     }
 }
-watch(() => [props.url, props.empresa, props.ruta, props.encargado, props.revision], cargar, { immediate: true });
-onMounted(() => { temporizador = window.setInterval(cargar, 60000); });
-onUnmounted(() => { consulta?.abort(); window.clearInterval(temporizador); });
+watch(() => [props.url, props.empresa, props.ruta, props.encargado, props.revision], () => cargar(), { immediate: true });
+onMounted(() => { temporizador = window.setInterval(() => cargar({ silenciosa: true }), 60000); });
+onUnmounted(() => { consulta?.abort(); consulta = null; window.clearInterval(temporizador); });
 const hourlyCards = computed(() => [
     { name: 'VENTAS ACUMULADAS', value: hourlyLatest.value ? formatDop(hourlyLatest.value.total) : '—', detail: 'Todas las categorías disponibles' },
     { name: 'PROMEDIO POR HORA', value: hourlyLatest.value ? formatDop(hourlyLatest.value.total / (Number(hourlyLatest.value.hora) - 6 + 1)) : '—', detail: hourlyLatest.value ? `Desde las 06:00 · ${Number(hourlyLatest.value.hora) - 6 + 1} horas` : 'Esperando captura' },
@@ -101,8 +110,8 @@ const hourlyChart = computed(() => {
     <section class="bi-panel bi-today" :aria-busy="cargando" aria-label="Día en curso encargados">
         <div class="bi-title"><h2>DÍA EN CURSO ENCARGADOS <em>PARCIAL</em></h2><span>Lecturas horarias de LotoBet · {{ fechaLecturas }} · {{ lecturasPorHora.length }} lecturas hoy</span></div>
         <p v-if="error" class="bi-period-error" role="alert">{{ error }}</p>
-        <p v-if="cargando" class="bi-caption" role="status">Actualizando ventas del encargado…</p>
-        <div v-if="!cargando && !error" class="bi-today-body">
+        <p v-if="cargando" class="bi-caption" role="status">{{ datos ? 'Actualizando…' : 'Actualizando ventas del encargado…' }}</p>
+        <div v-if="datos" class="bi-today-body">
             <div class="bi-today-cards">
                 <div v-for="card in hourlyCards" :key="card.name" class="bi-today-card">
                     <span>{{ card.name }}</span><strong>{{ card.value }}</strong><small>{{ card.detail }}</small>
