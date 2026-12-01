@@ -185,7 +185,7 @@ onUnmounted(() => { consulta?.abort(); clearTimeout(reintento); });
                 <button class="bi-primary" type="submit" :disabled="guardando || cargando || !distribucionValida">{{ guardando ? 'Guardando…' : 'Guardar meta y evaluar' }}</button>
             </form>
             <p :class="distribucionValida ? 'green' : 'bi-period-error'" role="status">Reparto: {{ totalDistribucion }}% · Debe sumar 100%.</p>
-            <p class="bi-caption">Se utiliza la columna Gastos fijos de Rentabilidad V2, que incluye R20. Meta mensual = gastos fijos ÷ (1 − pago / 100). Meta diaria = meta mensual ÷ días del mes.</p>
+            <p class="bi-caption">Se utiliza la última base publicada en Cierre contable, incluido su R20 guardado. Meta mensual = gastos fijos del cierre ÷ (1 − pago / 100). Meta diaria = meta mensual ÷ días del mes evaluado.</p>
             <p class="bi-caption">La meta se reparte según estos porcentajes: con 90% y 10%, una meta diaria de RD$10,000 exige RD$9,000 en Tradicional y RD$1,000 en No tradicional. Cada producto debe alcanzar su cuota; un excedente no compensa el faltante del otro. Una cuota de 0% no exige venta.</p>
             <p class="bi-caption">El pago y el reparto quedan guardados para todos los usuarios. Para rangos parciales se prorratea la meta por los días seleccionados.</p>
             <p v-if="minimosEditados" class="bi-caption">Tienes cambios en el pago pendientes de guardar.</p>

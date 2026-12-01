@@ -2,16 +2,15 @@
 
 namespace App\Services\Bi;
 
-use App\Services\GastosRentabilidadAgencia;
 use Carbon\CarbonImmutable;
 
 class MetasRentabilidadEncargados
 {
-    public function __construct(private readonly GastosRentabilidadAgencia $gastos) {}
+    public function __construct(private readonly BasesGastosCierre $gastos) {}
 
     /**
      * Usa la columna gastos_fijos de V2 (incluye R20) sin duplicar gastos por
-     * producto. Cada mes conserva sus gastos y días calendario. Recargas sigue
+     * producto. La última base publicada se prorratea por los días de cada mes. Recargas sigue
      * almacenada para reactivaciones, pero no participa en esta evaluación.
      *
      * @param  array<string, mixed>  $reporte
@@ -20,22 +19,16 @@ class MetasRentabilidadEncargados
      */
     public function aplicar(array $reporte, iterable $dias, CarbonImmutable $desde, CarbonImmutable $hasta, int $pago, bool $incluirDias = false, ?array $distribucion = null): array
     {
-        $terminales = collect($reporte['encargados'])->flatMap(fn (array $encargado): array => $encargado['terminales'])->pluck('terminal')->unique()->values();
-        $bases = [];
-        $r20 = $terminales->isEmpty() ? 0.0 : $this->gastos->r20Global();
-        for ($mes = $desde->startOfMonth(); $mes->lessThanOrEqualTo($hasta); $mes = $mes->addMonth()) {
-            $gastos = $this->gastos->consultar($terminales, $mes, $mes->endOfMonth(), true);
-            foreach ($terminales as $terminal) {
-                $bases[$terminal][$mes->format('Y-m')] = (float) ($gastos->get($terminal)['gastos_fijos'] ?? 0) + $r20;
-            }
-        }
+        $agencias = collect($reporte['encargados'])->flatMap(fn (array $encargado): array => $encargado['terminales'])->unique('id')->values();
+        $fuente = $this->gastos->consultar($agencias, $desde, $hasta);
+        $bases = $fuente['bases'];
         $metas = [];
         $diariosEncargado = [];
         foreach ($reporte['encargados'] as $encargado) {
             foreach ($encargado['terminales'] as $terminal) {
-                $metas[$terminal['terminal']] = $this->iniciar($bases[$terminal['terminal']] ?? [], $desde, $hasta, $pago);
+                $metas[$terminal['id']] = $this->iniciar($bases[$terminal['id']] ?? [], $desde, $hasta, $pago);
                 if ($distribucion !== null) {
-                    $metas[$terminal['terminal']]['productos'] = $this->productos($metas[$terminal['terminal']], $distribucion);
+                    $metas[$terminal['id']]['productos'] = $this->productos($metas[$terminal['id']], $distribucion);
                 }
             }
             $diariosEncargado[$encargado['id']] = [];
@@ -51,11 +44,11 @@ class MetasRentabilidadEncargados
                 $baseCompleta = true;
                 $ventasProductosEncargado = ['tradicional' => 0.0, 'no_tradicional' => 0.0];
                 foreach ($encargado['terminales'] as $terminal) {
-                    $numero = $terminal['terminal'];
-                    $clave = ltrim(trim($numero), '0') ?: '0';
+                    $numero = $terminal['id'];
+                    $clave = ltrim(trim((string) $terminal['terminal']), '0') ?: '0';
                     $venta = (float) ($ventas[$clave]['tradicional'] ?? 0) + (float) ($ventas[$clave]['no_tradicional'] ?? 0);
                     $base = $bases[$numero][$mes] ?? 0;
-                    $metaDiaria = $base > 0 ? $base / (1 - $pago / 100) / $dia->fecha->daysInMonth : null;
+                    $metaDiaria = isset($bases[$numero][$mes]) ? $base / (1 - $pago / 100) / $dia->fecha->daysInMonth : null;
                     $cumple = $conDatos && $metaDiaria !== null ? $venta + 0.000001 >= $metaDiaria : null;
                     $productosDia = [];
                     if ($distribucion !== null) {
@@ -104,13 +97,13 @@ class MetasRentabilidadEncargados
         foreach ($reporte['encargados'] as &$encargado) {
             $resumen = $this->vacio();
             foreach ($encargado['terminales'] as &$terminal) {
-                $terminal['rentabilidad'] = $this->finalizar($metas[$terminal['terminal']], $terminal['total'], $pago, $terminal['ventas'] ?? []);
+                $terminal['rentabilidad'] = $this->finalizar($metas[$terminal['id']], $terminal['total'], $pago, $terminal['ventas'] ?? []);
                 foreach (['gastosFijos', 'gastosFijosPeriodo', 'metaPeriodo'] as $campo) {
-                    $resumen[$campo] += $metas[$terminal['terminal']][$campo];
+                    $resumen[$campo] += $metas[$terminal['id']][$campo];
                 }
-                $resumen['baseCompleta'] = $resumen['baseCompleta'] && $metas[$terminal['terminal']]['baseCompleta'];
-                $resumen['agenciasSinGastos'] += ! $metas[$terminal['terminal']]['baseCompleta'] ? 1 : 0;
-                $resumen['agenciasIncumplidas'] += $metas[$terminal['terminal']]['diasIncumplidos'] > 0 ? 1 : 0;
+                $resumen['baseCompleta'] = $resumen['baseCompleta'] && $metas[$terminal['id']]['baseCompleta'];
+                $resumen['agenciasSinGastos'] += ! $metas[$terminal['id']]['baseCompleta'] ? 1 : 0;
+                $resumen['agenciasIncumplidas'] += $metas[$terminal['id']]['diasIncumplidos'] > 0 ? 1 : 0;
             }
             unset($terminal);
             if ($distribucion !== null) {
@@ -137,8 +130,8 @@ class MetasRentabilidadEncargados
         }
         unset($encargado);
 
-        return [...$reporte, 'evaluacion' => 'rentabilidad', 'porcentajePago' => $pago, 'distribucion' => $distribucion,
-            'formula' => 'Meta mensual = gastos fijos ÷ (1 − pago / 100). Meta diaria = meta mensual ÷ días del mes. Gastos fijos incluye R20, igual que Rentabilidad V2.'];
+        return [...$reporte, 'evaluacion' => 'rentabilidad', 'porcentajePago' => $pago, 'distribucion' => $distribucion, 'baseGastos' => $fuente['referencia'],
+            'formula' => 'Meta mensual = gastos fijos del cierre publicado ÷ (1 − pago / 100). Meta diaria = meta mensual ÷ días del mes evaluado. La base incluye el R20 guardado en el cierre.'];
     }
 
     /** @return array<string, mixed> */
@@ -155,10 +148,10 @@ class MetasRentabilidadEncargados
     private function iniciar(array $bases, CarbonImmutable $desde, CarbonImmutable $hasta, int $pago): array
     {
         $meta = $this->vacio();
-        $meta['gastosFijos'] = array_sum($bases);
+        $meta['gastosFijos'] = $bases === [] ? 0.0 : (float) reset($bases);
         for ($dia = $desde; $dia->lessThanOrEqualTo($hasta); $dia = $dia->addDay()) {
             $base = $bases[$dia->format('Y-m')] ?? 0;
-            $meta['baseCompleta'] = $meta['baseCompleta'] && $base > 0;
+            $meta['baseCompleta'] = $meta['baseCompleta'] && isset($bases[$dia->format('Y-m')]);
             $meta['gastosFijosPeriodo'] += $base / $dia->daysInMonth;
             $meta['metaPeriodo'] += $base / (1 - $pago / 100) / $dia->daysInMonth;
         }

@@ -3,17 +3,15 @@
 namespace App\Services\Bi;
 
 use App\Models\Agencia;
+use App\Models\BiEncargadoConfiguracion;
 use App\Models\BiVentaHora;
-use App\Models\VentaOnlinePromedioHistorico;
-use App\Models\VtUsuarioBet;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 
 class DiaEnCursoEncargados
 {
-    public function __construct(private readonly ClasificarVentaBi $clasificador) {}
+    public function __construct(private readonly ClasificarVentaBi $clasificador, private readonly BasesGastosCierre $gastos) {}
 
     /** @param array<string, mixed> $filtros
      * @return array<string, mixed>
@@ -25,9 +23,9 @@ class DiaEnCursoEncargados
             ->when($filtros['ruta'] ?? null, fn (Builder $query, string $ruta) => $query->where('ruta', $ruta))
             ->whereHas('encargadosZona', fn (Builder $query) => $query->where('puesto', 'encargado')->whereNotNull('empleado_id')
                 ->when($filtros['encargado_id'] ?? null, fn (Builder $query, int|string $id) => $query->whereKey($id)))
-            ->orderBy('id')->get(['agencias.id', 'terminal', 'ruta']);
+            ->orderBy('id')->get(['agencias.id', 'terminal', 'ruta', 'empresa']);
         if (($filtros['parte'] ?? null) === 'meta') {
-            return ['metaDiaria' => $this->metaDiaria($agencias)];
+            return $this->metaDiaria($agencias);
         }
         $porTerminal = $agencias->unique(fn (Agencia $agencia): string => $this->terminal($agencia->terminal))
             ->keyBy(fn (Agencia $agencia): string => $this->terminal($agencia->terminal));
@@ -37,6 +35,7 @@ class DiaEnCursoEncargados
             ->whereBetween('hora', [6, 22])->orderBy('fecha')->orderBy('hora')->get(['fecha', 'hora', 'productos_terminales', 'capturado_en']);
         $actuales = $this->lecturas($lecturas->filter(fn (BiVentaHora $lectura): bool => $lectura->fecha->toDateString() === $hoy->toDateString()), $porTerminal);
         $previas = $this->lecturas($lecturas->filter(fn (BiVentaHora $lectura): bool => $lectura->fecha->toDateString() === $anterior->toDateString()), $porTerminal);
+        $meta = ($filtros['parte'] ?? null) === 'ventas' ? ['metaDiaria' => null, 'baseGastos' => null] : $this->metaDiaria($agencias);
 
         return [
             'fecha' => $hoy->toDateString(), 'fechaSemanaAnterior' => $anterior->toDateString(),
@@ -44,7 +43,7 @@ class DiaEnCursoEncargados
             'lecturasSemanaAnterior' => $previas->map(fn (array $lectura): array => ['hora' => $lectura['hora'], 'total' => $lectura['total']])->values()->all(),
             'rutasConMasVenta' => collect($actuales->last()['rutas'] ?? [])->sortDesc()->take(10)
                 ->map(fn (float $monto, string $nombre): array => ['nombre' => $nombre, 'monto' => $monto])->values()->all(),
-            'metaDiaria' => ($filtros['parte'] ?? null) === 'ventas' ? null : $this->metaDiaria($agencias),
+            ...$meta,
             'cantidadTerminales' => $porTerminal->count(),
         ];
     }
@@ -86,28 +85,26 @@ class DiaEnCursoEncargados
             });
     }
 
-    /** @param Collection<int, Agencia> $agencias */
-    private function metaDiaria(Collection $agencias): ?float
+    /**
+     * @param  Collection<int, Agencia>  $agencias
+     * @return array{metaDiaria: float|null, baseGastos: array|null}
+     */
+    private function metaDiaria(Collection $agencias): array
     {
-        $meses = VentaOnlinePromedioHistorico::query()->whereIn('tipo_categoria', ['tradicional', 'no_tradicional'])
-            ->first()?->meses_incluidos ?? [];
-        if ($meses === [] || $agencias->isEmpty()) {
-            return null;
+        $agencias = $agencias->unique(fn (Agencia $agencia): string => (string) $agencia->empresa.':'.$this->terminal($agencia->terminal));
+        $hoy = CarbonImmutable::today();
+        $fuente = $this->gastos->consultar($agencias->map(fn (Agencia $agencia): array => $agencia->only('id', 'terminal', 'empresa')), $hoy, $hoy);
+        $pago = BiEncargadoConfiguracion::query()->find(1)?->porcentaje_pago;
+        $completa = $agencias->isNotEmpty() && $fuente['referencia'] !== null && $pago !== null && $pago < 100;
+        $total = 0.0;
+        foreach ($agencias as $agencia) {
+            $base = $fuente['bases'][$agencia->id][$hoy->format('Y-m')] ?? null;
+            $completa = $completa && $base !== null;
+            $total += $base ?? 0;
         }
-        $inicio = CarbonImmutable::parse($meses[0].'-01')->startOfMonth();
-        $fin = CarbonImmutable::parse(end($meses).'-01')->endOfMonth();
-        $codigos = $agencias->pluck('terminal')->merge($agencias->map(fn (Agencia $agencia): string => $this->terminal($agencia->terminal)))->uniqueStrict()->all();
-        sort($codigos, SORT_STRING);
-        $clave = 'bi:dia-encargados:meta:'.hash('sha256', json_encode([$meses, $codigos], JSON_THROW_ON_ERROR));
 
-        return Cache::remember($clave, now()->endOfDay(), function () use ($codigos, $inicio, $fin): float {
-            $filas = VtUsuarioBet::query()->whereIn('agencia_id', $codigos)
-                ->whereBetween('fecha', [$inicio->toDateTimeString(), $fin->endOfDay()->toDateTimeString()])
-                ->select('producto_id', 'tipo')->selectRaw('SUM(monto) as monto')->groupBy('producto_id', 'tipo')->get();
-            $total = $filas->filter(fn (VtUsuarioBet $venta): bool => in_array($this->clasificador->categoria($venta->toArray()), ['tradicional', 'no_tradicional'], true))->sum('monto');
-
-            return round($total / $inicio->diffInDays($fin->addDay()->startOfDay()), 2);
-        });
+        return ['metaDiaria' => $completa ? round($total / (1 - $pago / 100) / $hoy->daysInMonth, 2) : null,
+            'baseGastos' => $fuente['referencia']];
     }
 
     private function terminal(int|string $terminal): string

@@ -294,6 +294,17 @@ return [
                 'activo' => true,
             ],
             [
+                'nombre' => 'Cierre contable',
+                'descripcion' => 'Confirma el mes cerrado y publica los gastos fijos por terminal para BI.',
+                'url' => '/contabilidad/cierre-contable',
+                'icono' => 'ri-calendar-check-line',
+                'categoria' => 'Gestion',
+                'tags' => ['cierre', 'gastos fijos', 'mes cerrado', 'BI'],
+                'permission' => 'contabilidad.view',
+                'role' => 'superadmin',
+                'activo' => true,
+            ],
+            [
                 'nombre' => 'Volantes de Pago de Socios',
                 'descripcion' => 'Carga pagos del Banco Santa Cruz y genera un volante individual por transacción.',
                 'url' => '/contabilidad/volantes-pago-socios',

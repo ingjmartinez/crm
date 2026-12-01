@@ -422,7 +422,7 @@ const resultado = { porcentajePago: 70, distribucion: { tradicional: 90, no_trad
 const panel = new Function('computed', 'ref', 'watch', 'defineProps', script + '\nreturn { encargados, agencias, visibles, buscar, buscarAgencia, soloIncumplidas, pagina, paginas, moneda, porcentaje, sinGastos };')(computed, ref, watch, () => ({ resultado }));
 assert.equal(panel.agencias.value.length, 2);
 const html = await renderToString(createSSRApp({ template, setup: () => ({ ...panel, resultado }) }));
-assert.ok(html.includes('Gastos fijos (meses)'));
+assert.ok(html.includes('Gastos fijos del cierre'));
 assert.ok(html.includes('PAGO 70%'));
 assert.ok(html.includes('Meta mensual = gastos fijos'));
 assert.ok(html.includes('60,000.00'));

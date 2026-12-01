@@ -33,6 +33,7 @@ class HandleV2InertiaRequests extends Middleware
                 ['label' => 'Dashboard', 'url' => route('dashboard.index', [], false), 'icon' => 'dashboard', 'inertia' => false],
                 ['label' => 'BI', 'url' => route('bi.index', [], false), 'icon' => 'layers', 'inertia' => false],
                 ['label' => 'Usuarios', 'url' => route('usuarios.index', [], false), 'icon' => 'shield', 'inertia' => false],
+                ['label' => 'Contabilidad', 'url' => route('contabilidad.index', [], false), 'icon' => 'layers', 'inertia' => false],
             ],
             'legacyUrl' => route('dashboard.index', [], false),
             'logoutUrl' => route('logout', [], false),

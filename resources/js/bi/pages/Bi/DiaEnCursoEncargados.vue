@@ -16,7 +16,6 @@ const errorMeta = ref('');
 let consulta;
 let consultaMeta;
 let versionCarga = 0;
-let metaConsultada = false;
 let temporizador;
 const formatDop = (amount) => 'DOP ' + new Intl.NumberFormat('es-DO', { maximumFractionDigits: 0 }).format(amount);
 const lecturasPorHora = computed(() => datos.value?.lecturasPorHora ?? []);
@@ -32,7 +31,7 @@ const promedioHistoricoVentas = computed(() => {
     return { promedio, porcentaje: ventaHoy / promedio * 100 };
 });
 async function cargarMeta(parametros, version) {
-    if (consultaMeta || metaConsultada) return;
+    if (consultaMeta) return;
     const actual = new AbortController();
     consultaMeta = actual;
     cargandoMeta.value = true;
@@ -46,8 +45,7 @@ async function cargarMeta(parametros, version) {
         const resultado = await respuesta.json();
         if (!respuesta.ok) throw new Error('No se pudo actualizar la meta diaria. Las ventas siguen disponibles.');
         if (version === versionCarga && datos.value) {
-            datos.value = { ...datos.value, metaDiaria: resultado.metaDiaria };
-            metaConsultada = true;
+            datos.value = { ...datos.value, metaDiaria: resultado.metaDiaria, baseGastos: resultado.baseGastos };
         }
     } catch (fallo) {
         if (fallo.name !== 'AbortError' && version === versionCarga) errorMeta.value = fallo.message;
@@ -69,7 +67,6 @@ async function cargar({ silenciosa = false } = {}) {
         consultaMeta?.abort();
         consultaMeta = null;
         cargandoMeta.value = false;
-        metaConsultada = false;
         errorMeta.value = '';
         error.value = '';
         datos.value = null;
@@ -86,7 +83,9 @@ async function cargar({ silenciosa = false } = {}) {
         const resultado = await respuesta.json();
         if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || 'No se pudo consultar el día en curso de encargados.');
         if (consulta === actual) {
-            datos.value = { ...resultado, metaDiaria: silenciosa ? datos.value?.metaDiaria ?? resultado.metaDiaria : resultado.metaDiaria };
+            datos.value = { ...resultado,
+                metaDiaria: silenciosa ? datos.value?.metaDiaria ?? resultado.metaDiaria : resultado.metaDiaria,
+                baseGastos: silenciosa ? datos.value?.baseGastos ?? resultado.baseGastos : resultado.baseGastos };
             error.value = '';
             if (resultado.metaDiaria == null) cargarMeta(parametros, versionCarga);
         }
@@ -153,13 +152,15 @@ const hourlyChart = computed(() => {
         <p v-if="cargando" class="bi-caption" role="status">{{ datos ? 'Actualizando…' : 'Actualizando ventas del encargado…' }}</p>
         <p v-if="cargandoMeta && datos" class="bi-caption" role="status">Calculando meta diaria…</p>
         <p v-if="errorMeta && datos" class="bi-caption" role="status">{{ errorMeta }}</p>
+        <p v-if="datos?.baseGastos" class="bi-caption">Base de gastos: {{ datos.baseGastos.mes }} · {{ datos.baseGastos.cierres.map(cierre => `${cierre.empresa} · revisión ${cierre.revision}`).join(' / ') }} · Cierre publicado.</p>
+        <p v-if="datos && !cargandoMeta && !errorMeta && datos.metaDiaria == null" class="bi-caption">{{ datos.baseGastos ? 'Hay agencias sin base de gastos o un porcentaje de pago pendiente de configurar.' : 'Publique un cierre contable para disponer de la meta diaria de encargados.' }}</p>
         <div v-if="datos" class="bi-today-body">
             <div class="bi-today-cards">
                 <div v-for="card in hourlyCards" :key="card.name" class="bi-today-card">
                     <span>{{ card.name }}</span><strong>{{ card.value }}</strong><small>{{ card.detail }}</small>
                     <div v-if="card.name === 'PROMEDIO POR HORA' && promedioHistoricoVentas" class="bi-hour-average-comparison">
                         <div><span>META DIARIA</span><b>{{ formatDop(promedioHistoricoVentas.promedio) }}</b></div>
-                        <div class="bi-sales-type-ring" :style="{ '--progress': Math.min(100, Math.max(0, promedioHistoricoVentas.porcentaje)) + '%', '--ring-color': '#00a8cc' }" role="img" :aria-label="`Avance de ventas de hoy frente al promedio diario histórico: ${promedioHistoricoVentas.porcentaje.toFixed(1)}%`"><b>{{ Math.min(100, Math.max(0, promedioHistoricoVentas.porcentaje)).toFixed(0) }}%</b></div>
+                        <div class="bi-sales-type-ring" :style="{ '--progress': Math.min(100, Math.max(0, promedioHistoricoVentas.porcentaje)) + '%', '--ring-color': '#00a8cc' }" role="img" :aria-label="`Avance de ventas de hoy frente a la meta del cierre contable: ${promedioHistoricoVentas.porcentaje.toFixed(1)}%`"><b>{{ Math.min(100, Math.max(0, promedioHistoricoVentas.porcentaje)).toFixed(0) }}%</b></div>
                     </div>
                 </div>
             </div>

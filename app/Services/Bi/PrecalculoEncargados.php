@@ -116,10 +116,10 @@ class PrecalculoEncargados
             $ventasProductos = array_column($productos, 'total_ventas', 'key');
             $evaluacion = app(MetasRentabilidadEncargados::class)->aplicar(['diasEsperados' => $esperados,
                 'encargados' => [['id' => 0, 'total' => $venta, 'ventas' => $ventasProductos,
-                    'terminales' => [['terminal' => (string) $agencia->terminal, 'total' => $venta, 'ventas' => $ventasProductos]]]]],
+                    'terminales' => [['id' => $agencia->id, 'empresa' => $agencia->empresa, 'terminal' => (string) $agencia->terminal, 'total' => $venta, 'ventas' => $ventasProductos]]]]],
                 (clone $consulta)->orderBy('fecha')->lazy(10), $desde, $hasta, $pago, true, $distribucion);
             $finanzas = ['rentabilidad' => $evaluacion['encargados'][0]['terminales'][0]['rentabilidad'],
-                'porcentajePago' => $pago, 'formula' => $evaluacion['formula'], 'distribucion' => $distribucion];
+                'porcentajePago' => $pago, 'formula' => $evaluacion['formula'], 'distribucion' => $distribucion, 'baseGastos' => $evaluacion['baseGastos']];
             if ($distribucion !== null) {
                 foreach ($productos as &$producto) {
                     $indicador = $finanzas['rentabilidad']['productos'][$producto['key']];

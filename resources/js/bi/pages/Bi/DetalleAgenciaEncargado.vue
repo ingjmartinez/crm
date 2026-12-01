@@ -117,6 +117,8 @@ onUnmounted(() => { revisionGrafico++; controlador?.abort(); clearTimeout(reinte
                 <section v-if="datos.rentabilidad" class="detalle-finanzas">
                     <h3>Gastos fijos y meta · Pago {{ datos.porcentajePago }}%</h3>
                     <p class="bi-caption">{{ datos.formula }}</p>
+                    <p v-if="datos.baseGastos" class="bi-caption">Base de gastos: {{ datos.baseGastos.mes }} · {{ datos.baseGastos.cierres.map(cierre => `${cierre.empresa} · revisión ${cierre.revision}`).join(' / ') }} · Cierre publicado.</p>
+                    <p v-else class="bi-period-error">Sin cierre publicado para esta empresa. Publique la base en Cierre contable.</p>
                     <p v-if="datos.distribucion" class="bi-caption">Tradicional {{ datos.distribucion.tradicional }}% · No tradicional {{ datos.distribucion.no_tradicional }}%. Cada producto debe cubrir su cuota para cumplir el día.</p>
                     <p>Gastos fijos: <b>{{ moneda(datos.rentabilidad.gastosFijos) }}</b> · Meta diaria: <b>{{ datos.rentabilidad.metaDiaria === null ? 'Sin base de gastos' : moneda(datos.rentabilidad.metaDiaria) }}</b> · Meta del período: <b>{{ datos.rentabilidad.metaPeriodo === null ? 'Sin base de gastos' : moneda(datos.rentabilidad.metaPeriodo) }}</b></p>
                     <p><span class="leyenda-cumple">{{ datos.rentabilidad.diasCumplidos }} días cumplidos</span> · <span class="leyenda-incumple">{{ datos.rentabilidad.diasIncumplidos }} días incumplidos</span> · {{ datos.rentabilidad.diasSinDatos }} sin datos · {{ datos.rentabilidad.diasSinGastos }} sin base de gastos.</p>

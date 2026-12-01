@@ -508,6 +508,23 @@ class BiEncargadosPrecalculoTest extends TestCase
 
     private function financialFixtures(): ZonaEncargado
     {
+        $this->mock(\App\Services\Bi\BasesGastosCierre::class)->shouldReceive('consultar')
+            ->andReturnUsing(function ($agencias, $desde, $hasta): array {
+                $gastos = app(\App\Services\GastosRentabilidadAgencia::class);
+                $r20 = $gastos->r20Global();
+                $bases = [];
+                for ($mes = $desde->startOfMonth(); $mes->lessThanOrEqualTo($hasta); $mes = $mes->addMonth()) {
+                    $filas = $gastos->consultar($agencias->pluck('terminal'), $mes, $mes->endOfMonth(), true);
+                    foreach ($agencias as $agencia) {
+                        $importe = (float) ($filas->get($agencia['terminal'])['gastos_fijos'] ?? 0) + $r20;
+                        if ($importe > 0) {
+                            $bases[$agencia['id']][$mes->format('Y-m')] = $importe;
+                        }
+                    }
+                }
+
+                return ['bases' => $bases, 'referencia' => null];
+            });
         (require database_path('migrations/2026_11_27_180431_add_porcentaje_pago_to_bi_encargado_configuraciones.php'))->up();
         $encargado = $this->fixtures();
         Schema::create('clasificacion_cuentas', function (Blueprint $table): void {

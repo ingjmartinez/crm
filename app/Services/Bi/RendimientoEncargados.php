@@ -176,7 +176,7 @@ class RendimientoEncargados
                 $cierresAnticipados += $horarios[$terminal]['cierresAnticipados'] ?? 0;
                 $sinHorario += $horarios[$terminal]['sinHorario'] ?? 0;
                 $detalle[] = ['id' => $agencia->id, 'terminal' => (string) $agencia->terminal, 'nombre' => $agencia->nombre_agencia ?: $agencia->agencia,
-                    'ventas' => $ventaTerminal, 'total' => array_sum($ventaTerminal), 'minimos' => $minimosTerminal];
+                    'empresa' => $agencia->empresa, 'ventas' => $ventaTerminal, 'total' => array_sum($ventaTerminal), 'minimos' => $minimosTerminal];
             }
             $evaluados = $terminalesEncargado->count() * count($diasConDatos);
             $indicadoresMinimos = [];

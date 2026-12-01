@@ -66,7 +66,7 @@ class V2FoundationTest extends TestCase
             ->assertViewIs('v2')->assertSee('data-layout="vertical"', false)
             ->assertDontSee('bi-loading')->assertInertia(fn (Assert $page) => $page
             ->component('FoundationTest', false)->where('auth.user.name', 'Administrador V2')
-            ->missing('auth.user.password')->has('navigation', 3)
+            ->missing('auth.user.password')->has('navigation', 4)
             ->where('navigation.0.url', '/dashboard')->where('navigation.0.inertia', false));
         $version = app(\App\Http\Middleware\HandleV2InertiaRequests::class)->version(\Illuminate\Http\Request::create('/v2'));
         $this->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => $version])->get('/v2/__foundation-test')->assertOk()

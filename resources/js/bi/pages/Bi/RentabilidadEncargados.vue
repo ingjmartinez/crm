@@ -26,13 +26,15 @@ watch(agencias, () => { pagina.value = 1; });
             <p class="bi-caption">{{ resultado.formula }}</p>
             <p class="bi-caption">Con pago de {{ resultado.porcentajePago }}%, la meta mensual es Gastos fijos ÷ {{ (1 - resultado.porcentajePago / 100).toFixed(2) }}.</p>
             <p v-if="resultado.distribucion" class="bi-caption">Reparto de la meta: Tradicional {{ resultado.distribucion.tradicional }}% · No tradicional {{ resultado.distribucion.no_tradicional }}%. Para cumplir un día, ambos productos deben alcanzar su cuota. El avance considera las cuotas cubiertas; el excedente de un producto no compensa al otro.</p>
-            <p class="bi-caption">La meta cubre los gastos fijos con la venta conjunta de Tradicional y No tradicional. Cada agencia aporta su propia meta al encargado. En períodos de varios meses, la meta diaria mostrada es el promedio; los días se evalúan con la meta de su mes.</p>
-            <p v-if="sinGastos" class="bi-period-error" role="status">{{ sinGastos }} agencias sin una base positiva de gastos en algún mes. Sus metas incompletas quedan sin evaluar.</p>
+            <p v-if="resultado.baseGastos" class="bi-caption">Base de gastos: {{ resultado.baseGastos.mes }} · {{ resultado.baseGastos.cierres.map(cierre => `${cierre.empresa} · revisión ${cierre.revision}`).join(' / ') }} · Cierre publicado.</p>
+            <p v-else class="bi-period-error" role="status">No hay un cierre publicado común para las empresas consultadas. Publique la base de gastos en Cierre contable para evaluar las metas.</p>
+            <p class="bi-caption">Se utiliza el último cierre publicado, incluido su R20 guardado. La base mensual se divide entre los días calendario del mes evaluado y se prorratea al período seleccionado.</p>
+            <p v-if="sinGastos" class="bi-period-error" role="status">{{ sinGastos }} agencias sin una base publicada de gastos. Sus metas incompletas quedan sin evaluar.</p>
         </section>
         <section class="bi-panel bi-table-panel">
             <div class="bi-title"><h2>RENDIMIENTO POR ENCARGADO</h2><input v-model="buscar" type="search" placeholder="Buscar encargado" aria-label="Buscar encargado"></div>
             <div class="bi-table-scroll"><table>
-                <thead><tr><th>Encargado</th><th>Agencias</th><th>Gastos fijos (meses)</th><th>Pago</th><th>Meta diaria</th><th>Meta del período</th><th>Tradicional</th><th>No tradicional</th><th>Venta conjunta</th><th>Avance</th><th>Faltante</th><th>Días cumplidos</th><th>Días incumplidos</th><th>Días sin datos</th><th>Días sin base de gastos</th></tr></thead>
+                <thead><tr><th>Encargado</th><th>Agencias</th><th>Gastos fijos del cierre</th><th>Pago</th><th>Meta diaria</th><th>Meta del período</th><th>Tradicional</th><th>No tradicional</th><th>Venta conjunta</th><th>Avance</th><th>Faltante</th><th>Días cumplidos</th><th>Días incumplidos</th><th>Días sin datos</th><th>Días sin base de gastos</th></tr></thead>
                 <tbody><tr v-for="encargado in encargados" :key="encargado.id">
                     <td>{{ encargado.nombre }}</td><td>{{ encargado.terminales.length }}</td><td>{{ moneda(encargado.rentabilidad.gastosFijos) }}</td><td>{{ resultado.porcentajePago }}%</td>
                     <td>{{ moneda(encargado.rentabilidad.metaDiaria) }}</td><td>{{ moneda(encargado.rentabilidad.metaPeriodo) }}</td>
@@ -46,7 +48,7 @@ watch(agencias, () => { pagina.value = 1; });
             <div class="bi-title"><h2>AGENCIAS QUE NO ALCANZAN SU META DIARIA</h2><span>{{ agencias.length }} agencias</span></div>
             <div class="bi-entry-filters"><label>Agencia o terminal<input v-model="buscarAgencia" type="search" placeholder="Buscar agencia o terminal"></label><label class="filtro-incumplidas"><input v-model="soloIncumplidas" type="checkbox">Solo agencias con incumplimientos o sin base de gastos</label></div>
             <div class="bi-table-scroll"><table>
-                <thead><tr><th>Encargado</th><th>Terminal</th><th>Agencia</th><th>Gastos fijos (meses)</th><th>Pago</th><th>Meta diaria</th><th>Meta del período</th><th>Tradicional</th><th>No tradicional</th><th>Venta conjunta</th><th>Avance</th><th>Faltante</th><th>Días cumplidos</th><th>Días incumplidos</th><th>Días sin datos</th><th>Días sin base de gastos</th><th>Ver</th></tr></thead>
+                <thead><tr><th>Encargado</th><th>Terminal</th><th>Agencia</th><th>Gastos fijos del cierre</th><th>Pago</th><th>Meta diaria</th><th>Meta del período</th><th>Tradicional</th><th>No tradicional</th><th>Venta conjunta</th><th>Avance</th><th>Faltante</th><th>Días cumplidos</th><th>Días incumplidos</th><th>Días sin datos</th><th>Días sin base de gastos</th><th>Ver</th></tr></thead>
                 <tbody><tr v-for="fila in visibles" :key="fila.encargado.id + ':' + fila.terminal.terminal">
                     <td>{{ fila.encargado.nombre }}</td><td><b>{{ fila.terminal.terminal }}</b></td><td>{{ fila.terminal.nombre }}</td>
                     <td>{{ moneda(fila.meta.gastosFijos) }}</td><td>{{ resultado.porcentajePago }}%</td><td>{{ moneda(fila.meta.metaDiaria) }}</td><td>{{ moneda(fila.meta.metaPeriodo) }}</td>

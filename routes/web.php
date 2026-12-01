@@ -137,6 +137,14 @@ Route::middleware([
     \App\Http\Middleware\HandleV2InertiaRequests::class,
 ])->prefix('v2')->name('v2.')->group(base_path('routes/v2.php'));
 
+Route::middleware(['auth', 'force.password.change', 'role:superadmin', \App\Http\Middleware\HandleV2InertiaRequests::class])
+    ->prefix('contabilidad/cierre-contable')->name('contabilidad.cierre-contable.')->group(function (): void {
+        Route::get('/', [\App\Http\Controllers\Contabilidad\CierreContableController::class, 'index'])->name('index');
+        Route::post('/', [\App\Http\Controllers\Contabilidad\CierreContableController::class, 'store'])->name('store');
+        Route::get('/{cierre}', [\App\Http\Controllers\Contabilidad\CierreContableController::class, 'show'])->name('show');
+        Route::post('/{cierre}/publicar', [\App\Http\Controllers\Contabilidad\CierreContableController::class, 'publicar'])->name('publicar');
+    });
+
 Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureViewPermission::class])->group(function () {
     Route::get('/bi', [BiDashboardController::class, 'index'])
         ->middleware(\App\Http\Middleware\HandleBiInertiaRequests::class)

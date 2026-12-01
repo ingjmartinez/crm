@@ -136,6 +136,8 @@ class BiModuleTest extends TestCase
         (require database_path('migrations/2026_10_21_153703_create_bi_horarios_table.php'))->up();
         (require database_path('migrations/2026_11_27_121812_create_zona_encargados_tables.php'))->up();
         (require database_path('migrations/2026_11_27_145609_create_bi_encargado_precalculos_tables.php'))->up();
+        (require database_path('migrations/2026_11_27_180431_add_porcentaje_pago_to_bi_encargado_configuraciones.php'))->up();
+        (require database_path('migrations/2026_12_01_154614_create_cierres_contables_tables.php'))->up();
         \Illuminate\Support\Facades\Queue::fake([\App\Jobs\PrecalcularEncargadosJob::class]);
     }
 
@@ -1066,7 +1068,7 @@ class BiModuleTest extends TestCase
         $this->assertFalse(collect(DB::getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'vt_usuarios_bet') || str_contains($query['query'], 'ventas_online_promedios_historicos')));
         DB::flushQueryLog();
         $this->getJson(route('bi.encargados.dia', ['parte' => 'meta', 'encargado_id' => $encargado->id]))
-            ->assertOk()->assertExactJson(['metaDiaria' => 100]);
+            ->assertOk()->assertExactJson(['metaDiaria' => null, 'baseGastos' => null]);
         $this->assertFalse(collect(DB::getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'bi_venta_horas')));
         DB::disableQueryLog();
         $this->getJson(route('bi.encargados.dia', ['parte' => 'invalida']))->assertUnprocessable()->assertJsonValidationErrors('parte');
@@ -1119,50 +1121,40 @@ class BiModuleTest extends TestCase
             'agencia_id' => '1', 'producto_id' => '1', 'tipo' => 'Tradicional',
             'monto' => $mes->daysInMonth * 100, 'fecha' => $mes->toDateTimeString(),
         ]);
-        $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()->assertJsonPath('metaDiaria', 100);
-        $this->getJson($url.'?encargado_id='.$luis->id)->assertOk()->assertJsonPath('metaDiaria', 0);
+        $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()->assertJsonPath('metaDiaria', null);
+        $this->getJson($url.'?encargado_id='.$luis->id)->assertOk()->assertJsonPath('metaDiaria', null);
         BiVentaHora::query()->delete();
         $this->getJson($url.'?encargado_id='.$ana->id)->assertOk()
             ->assertJsonPath('lecturasPorHora', [])->assertJsonPath('lecturasSemanaAnterior', [])
             ->assertJsonPath('rutasConMasVenta', []);
     }
 
-    public function test_managers_daily_goal_cache_varies_by_months_and_terminals_and_expires_at_midnight(): void
+    public function test_managers_daily_goal_tracks_published_revision_and_filters_without_transaction_scans(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-30 15:00:00'));
-        config(['cache.default' => 'array']);
         $ana = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
         $luis = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 2]);
         foreach ([['1', $ana], ['2', $luis]] as [$terminal, $encargado]) {
-            $agencia = Agencia::query()->create(['terminal' => $terminal, 'empresa' => 'A', 'ruta' => 'R1', 'sistema' => 'LOTOBET', 'estatus' => 1]);
+            $agencia = Agencia::query()->create(['terminal' => $terminal, 'empresa' => 'Grupo Joselito', 'ruta' => 'R1', 'sistema' => 'LOTOBET', 'estatus' => 1]);
             $encargado->agencias()->attach($agencia);
         }
-        DB::table('ventas_online_promedios_historicos')->insert([
-            'tipo_categoria' => 'tradicional', 'monto_promedio' => 9999, 'meses_incluidos' => '["2026-10"]',
-        ]);
-        DB::table('vt_usuarios_bet')->insert([
-            ['agencia_id' => '1', 'producto_id' => '1', 'tipo' => 'Tradicional', 'monto' => 3100, 'fecha' => '2026-10-01 00:00:00'],
-            ['agencia_id' => '2', 'producto_id' => '1', 'tipo' => 'Tradicional', 'monto' => 6200, 'fecha' => '2026-10-01 00:00:00'],
-        ]);
+        \App\Models\BiEncargadoConfiguracion::factory()->create(['id' => 1, 'porcentaje_pago' => 60]);
+        $cierre = \App\Models\CierreContable::factory()->create(['mes' => '2026-10-01', 'estado' => 'publicado', 'publicado_en' => now()]);
+        foreach (['1' => 1200, '2' => 2400] as $terminal => $importe) {
+            \App\Models\CierreContableDetalle::factory()->create(['cierre_contable_id' => $cierre->id, 'terminal' => (string) $terminal, 'total' => $importe]);
+        }
         $service = app(\App\Services\Bi\DiaEnCursoEncargados::class);
         DB::enableQueryLog();
         $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
-        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id, 'empresa' => 'A', 'ruta' => 'R1'])['metaDiaria']);
         $this->assertSame(200.0, $service->consultar(['encargado_id' => $luis->id])['metaDiaria']);
         $this->assertSame(300.0, $service->consultar([])['metaDiaria']);
-        $sumQueries = fn (): int => collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'SUM(monto) as monto'))->count();
-        $this->assertSame(3, $sumQueries());
-        DB::table('ventas_online_promedios_historicos')->update(['meses_incluidos' => '["2026-09"]']);
-        $this->assertSame(0.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
-        $this->assertSame(0.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
-        $this->assertSame(4, $sumQueries());
-        DB::table('ventas_online_promedios_historicos')->update(['meses_incluidos' => '["2026-10"]']);
-        $this->travelTo(CarbonImmutable::parse('2026-11-30 23:59:59'));
+        $siguiente = \App\Models\CierreContable::factory()->create(['mes' => '2026-10-01', 'revision' => 2, 'estado' => 'preparado']);
+        \App\Models\CierreContableDetalle::factory()->create(['cierre_contable_id' => $siguiente->id, 'terminal' => '1', 'total' => 2400]);
         $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
-        $this->assertSame(4, $sumQueries());
-        $this->travelTo(CarbonImmutable::parse('2026-12-01 00:00:01'));
-        $this->assertSame(100.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
-        $this->assertSame(5, $sumQueries());
+        $siguiente->update(['estado' => 'publicado', 'publicado_en' => now()]);
+        $this->assertSame(200.0, $service->consultar(['encargado_id' => $ana->id])['metaDiaria']);
+        $this->assertNull($service->consultar(['encargado_id' => $luis->id])['metaDiaria']);
+        $this->assertFalse(collect(DB::getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'vt_usuarios_bet') || str_contains($query['query'], 'ventas_online_promedios_historicos')));
         DB::disableQueryLog();
         $this->travelBack();
     }
