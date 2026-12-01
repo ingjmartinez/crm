@@ -2,7 +2,7 @@
 
 Laravel 12 + Inertia + Vue 3. Documento de trabajo creado el 2026-11-30.
 
-Esta es la **tercera revisión del plan**. La nueva interfaz de la aplicación seguirá llamándose **V2** y utilizará el prefijo `/v2`; este documento no propone crear una aplicación `/v3`.
+Esta es la **tercera revisión del plan**. V2 identifica la base técnica de Vue/Inertia y Velzon SaaS. Los módulos nuevos se integrarán en el menú habitual del CRM; no habrá un espacio de demostración separado. El prefijo `/v2` queda como base técnica restringida mientras se decide la publicación de cada módulo.
 
 Revisa y amplía [PLAN_MIGRACION_V2.md](PLAN_MIGRACION_V2.md), que se conserva como antecedente. Ninguna tarea de implementación se considera ejecutada por aparecer en este documento.
 
@@ -108,12 +108,16 @@ La apertura de un piloto exige resolver o aislar los riesgos que afecten a sus o
 
 Cada módulo tendrá un control de publicación en el servidor, independiente de sus permisos. Su estado debe compartirse entre las instancias y poder cambiarse sin depender de ocultar botones en el navegador.
 
+**Decisión del responsable, 2026-12-01: durante la migración, V2 será exclusiva de usuarios con el rol `superadmin`.** El resto de los usuarios continuará utilizando las pantallas actuales. Los estados piloto o activo no amplían por sí solos esta restricción; abrir V2 a otros roles requiere una nueva decisión explícita del responsable.
+
+Aplicar `role:superadmin` al grupo completo `/v2` y a cualquier endpoint auxiliar de V2 que quede fuera de ese prefijo. Ocultar también sus entradas de navegación para los demás roles. Tener permisos V2, un `allow` individual o un enlace directo no sustituye el rol exigido.
+
 | Estado de publicación | Acceso | Escritura |
 |---|---|---|
 | Desactivado | Nadie entra por las rutas funcionales | Bloqueada |
 | Interno | Solo `superadmin` | Según permisos y el modo de escritura del módulo |
-| Piloto | `superadmin` y usuarios incluidos en el piloto | Solo dentro del alcance habilitado |
-| Activo | Usuarios con permiso | Según permiso de acción y alcance de datos |
+| Piloto interno | Solo `superadmin` | Solo dentro del alcance habilitado |
+| Activo | Solo `superadmin` mientras siga vigente la exclusividad | Según permiso de acción y alcance de datos |
 | Pausado | Lectura o pantalla de mantenimiento, según la ficha | Bloqueada para todos, incluidos administradores |
 
 La habilitación del módulo, el permiso para ejecutar la acción y el alcance de los datos son comprobaciones distintas. Tener un permiso no permite saltarse una publicación desactivada o una pausa de escrituras.
@@ -145,13 +149,14 @@ Ejemplo de capacidades de un módulo:
 
 No crear permisos sin una operación concreta que los compruebe. En módulos críticos, desglosar acciones como aprobar, pagar o recalcular cuando la regla de negocio lo requiera.
 
-Los permisos de acción, como `.gestionar`, no se administran mediante las excepciones individuales actuales de páginas `.view`. El rol lector incluirá `.view`; el gestor incluirá `.view` y las acciones autorizadas, como `.gestionar`. Las escrituras necesitan también acceso a la página porque `EnsureViewPermission` controla sus subrutas. Extender las excepciones individuales a otras acciones sería una tarea independiente.
+Los permisos de acción, como `.gestionar`, no se administran mediante las excepciones individuales actuales de páginas `.view`. Las escrituras necesitan también acceso a la página porque `EnsureViewPermission` controla sus subrutas. Mientras V2 sea exclusiva de `superadmin`, no se crearán ni asignarán roles de piloto para otros usuarios. Si posteriormente se autoriza abrirla, el rol lector incluirá `.view` y el gestor incluirá `.view` más las acciones autorizadas. Extender las excepciones individuales a otras acciones sería una tarea independiente.
 
 ### Restricciones que deben resolverse antes del piloto
 
 - `MissingViewPermissionsSeeder` otorga automáticamente vistas del catálogo a roles administrativos. Los módulos V2 no publicados deben quedar excluidos explícitamente.
 - `RolePermissionSeeder` obtiene permisos existentes para `admin2` y sincroniza asignaciones. No debe utilizarse como actualización general que abra V2 o reemplace decisiones administrativas.
 - Un permiso individual `allow` tampoco debe permitir entrar a un módulo desactivado o fuera del piloto.
+- La restricción `superadmin` debe seguir bloqueando a `admin`, `admin2` y otros usuarios aunque reciban permisos V2 por un seeder o una excepción individual.
 - Separar editar datos de un usuario de administrar sus accesos. Limitar los roles que cada administrador puede asignar y proteger roles del sistema.
 - Conservar y probar las restricciones de `admin2`, especialmente para eliminación. Un nuevo permiso no debe contradecir silenciosamente esas reglas.
 
@@ -160,9 +165,10 @@ Las actualizaciones de permisos serán específicas e idempotentes. La creación
 ### Matriz mínima de pruebas
 
 - Superadmin en estado interno y bloqueo durante una pausa de escrituras.
-- Usuario con permiso pero fuera del piloto.
-- Piloto lector: consulta permitida y escritura denegada.
-- Piloto gestor: operaciones permitidas únicamente en su alcance.
+- Usuario sin el rol `superadmin`, con y sin permisos V2: navegación oculta y acceso directo denegado.
+- Usuarios `admin` y `admin2` con permisos V2 o `allow` individual: acceso denegado mientras siga vigente la exclusividad.
+- Superadmin en piloto interno: operaciones permitidas únicamente en el alcance habilitado.
+- Si se autoriza abrir V2 en el futuro: piloto lector sin escritura y piloto gestor con acciones limitadas.
 - Bloqueo individual de una página que el rol permite.
 - Acceso por URL directa y a endpoints secundarios.
 - Reejecución de seeders sin conceder acceso a módulos experimentales.
@@ -195,13 +201,29 @@ Los modelos y servicios compartidos permanecen donde están. Evitar crear un seg
 - El servidor produce o verifica el cálculo definitivo. La simulación en el navegador no constituye por sí sola el resultado autorizado para guardar, aprobar o pagar.
 - Las reglas compartidas no deben depender del `localStorage` de un operador. Separar preferencias visuales de configuración de negocio, cuya vigencia y auditoría pertenecen al servidor.
 
-Registrar el grupo `/v2` con autenticación, cambio obligatorio de contraseña, middleware de Inertia y control del catálogo. Añadir el control de publicación por módulo y los `can:` correspondientes en todas sus rutas.
+Registrar el grupo `/v2` con autenticación, cambio obligatorio de contraseña, `role:superadmin`, middleware de Inertia y control del catálogo. Añadir el control de publicación por módulo y los `can:` correspondientes en todas sus rutas. Comprobar la misma restricción en endpoints auxiliares, exportaciones y navegación.
 
 La entrada de Vite y la vista raíz serán propias de V2. Resolver las páginas con `import.meta.glob`, siguiendo las versiones instaladas y mostrando un error claro si falta una página.
 
 Las URLs externas del proyecto se obtendrán mediante Laravel Boost cuando se compartan con el responsable. Para enlaces internos se usarán rutas con nombre.
 
 ### Contrato visual común
+
+**Plantilla elegida por el responsable el 2026-12-01:** Velzon, variante SaaS, edición Laravel + Vue/Inertia.
+
+- Fuente local: `D:\Template-Velzon\Laravel_Vue\Laravel+Vue\saas`.
+- Entrada de referencia: `resources/js/app.js` del template.
+- Estilos de referencia: `resources/scss/config/saas/app.scss`, sus variables, componentes, fuentes e iconos.
+- Layouts y componentes de referencia: `resources/js/Layouts/` y `resources/js/Components/` del template.
+- El encabezado SCSS identifica Velzon 4.1.0. La configuración revisada inicia con layout horizontal, barra superior oscura y modo claro; validar la navegación definitiva en una pantalla de referencia antes de extenderla a todos los módulos.
+
+Conservar la identidad de la variante SaaS: colores, tipografías, espaciados, botones, formularios, tarjetas, tablas, modales y estados visuales. Adaptar los componentes al catálogo, autorizaciones y datos del CRM.
+
+El responsable autorizó instalar el conjunto de librerías del template para una prueba reversible, conservando Laravel, Vue e Inertia actuales. Verificar compatibilidad y avisos de seguridad; sustituir integraciones obsoletas como Inertia antiguo, máscaras de Vue 2 y calendario Bootstrap 4. No copiar íntegramente `package.json`, `composer.json`, autenticación, migraciones o rutas de demostración.
+
+Integrar los estilos en la entrada y raíz propias de V2. Comprobar la convivencia con el CSS existente y los estilos base de Tailwind para evitar cambios involuntarios en Blade o BI. Cargar las bibliotecas de cada componente cuando se necesiten y mantener las personalizaciones del CRM identificables respecto de los archivos originales del template.
+
+**Primera entrega visual:** validar el primer módulo real que se solicite: navegación, encabezado, tarjetas, tabla con filtros, formulario validado, botones, modal y avisos según su alcance. Revisar escritorio, móvil, teclado, carga y errores. No conservar un dashboard de demostración separado; utilizar el módulo validado como referencia para los siguientes.
 
 Antes de terminar el piloto, disponer de componentes o convenciones para:
 
@@ -363,7 +385,7 @@ Antes del primer módulo, documentar dónde se ejecuta cada paso en Dokploy y qu
 5. Actualización de configuración, rutas y caché según el procedimiento real del entorno.
 6. Reinicio o sustitución de workers y comprobación de jobs pendientes compatibles.
 7. Prueba breve de autenticación, permisos, consulta y operación principal.
-8. Apertura al piloto o activación, de acuerdo con su criterio de aceptación.
+8. Apertura al piloto interno de superadmin o activación restringida, de acuerdo con su criterio de aceptación. Una apertura a otros roles requiere una decisión explícita adicional.
 
 El orden exacto entre migraciones y publicación dependerá de cómo Dokploy ejecute el release; debe quedar ensayado y registrado. No asumir que el entrypoint ejecuta migraciones o seeders. La compilación ya forma parte del Dockerfile revisado y no debe repetirse manualmente sin necesidad.
 
@@ -430,13 +452,32 @@ Las correcciones de mayor riesgo para datos o accesos se ejecutan en tareas pequ
 
 ### Fase 1. Base de V2
 
-- [ ] Grupo de rutas, middleware, raíz de Inertia y entrada de Vite.
+- [x] Grupo de rutas, middleware, raíz de Inertia y entrada de Vite.
+
+Base técnica implementada el 2026-12-01: raíz y entrada independientes, estilos SaaS, sidebar vertical y componentes reutilizables. Por decisión del responsable se retiraron el enlace «Nuevo espacio V2», el inicio y la guía visual de demostración; `/v2` redirige a `/dashboard`. Los futuros módulos se enlazarán desde el menú habitual, con permisos y publicación propios.
+
+La ampliación instala las librerías con versiones fijadas en el lock y un registro de carga dinámica (`resources/js/v2/libraries.js`). Los componentes Bootstrap y widgets comunes se registran como componentes asíncronos. Cada pantalla futura debe comprobar opciones, accesibilidad y configuración de servicios externos antes de publicar su uso. CKEditor requiere configurar una licencia compatible antes de habilitarlo en una pantalla. Instalar una librería no equivale a migrar los módulos actuales.
+
+Referencia para reversión: commit anterior `5c65b52`. Esta entrega no cambia tablas ni datos. Para retirar la prueba, revertir únicamente su commit y desplegar nuevamente. La duración total de Dokploy debe medirse en el servidor, incluyendo instalación y creación de imagen.
+
+Verificación local de la prueba ampliada (Windows, Node 25.1.0; Docker usa Node 20):
+
+- `npm ci --no-audit --no-fund`: 59,55 s; lock reproducible.
+- `npm run build`: 53,28 s totales / 50,91 s de Vite, frente a 11,81 s totales / 9,98 s de Vite antes de ampliar librerías.
+- 50 cargadores de librerías y 22 componentes Bootstrap resueltos; validadores, máscaras y adaptador ECharts comprobados mediante Node.
+- 20 pruebas PHPUnit, 128 aserciones, en base V2, permisos individuales y sidebar. Tras ajustar la raíz V2, sus 7 pruebas / 48 aserciones volvieron a pasar. Pint correcto.
+- Entrada JS legacy: 51.516 bytes, idéntica a la referencia. Carga estática JS/CSS de BI generada por Vite: 348.824 bytes / 108.848 gzip, frente a 332.539 / 102.356; aumento de 6.492 bytes gzip por código compartido de Vue.
+- Recursos compilados: unos 12 MB en disco. Los chunks grandes de editor y gráficos son dinámicos; no forman parte de la carga inicial legacy o BI. Se conservan los avisos de tamaño de Vite y de `eval` de Lottie; su uso visual se validará al implementar una pantalla que los necesite.
+- Auditoría npm: cinco avisos ya existentes (`concurrently`, `shell-quote`, `follow-redirects`, `source-map-js`, `vite`), sin avisos nuevos del kit. La corrección de esas dependencias previas queda pendiente como tarea separada.
+- Sin medición de fluidez del navegador ni tiempo real de Dokploy todavía. Instalar todas las herramientas no modifica automáticamente las pantallas existentes.
 - [ ] Control de publicación en servidor.
-- [ ] Catálogo y roles de piloto sin asignaciones automáticas accidentales.
+- [x] Grupo V2 restringido a `superadmin`, incluso con permisos directos en otros roles. Sin enlace de demostración en el menú legacy. No se crearon asignaciones nuevas.
 - [ ] Layout y componentes mínimos del contrato visual.
 - [ ] Pruebas de publicación, permisos y alcance de datos.
 
 ### Fase 2. Piloto
+
+El piloto será interno y exclusivo de `superadmin`. La participación de usuarios de otros roles queda pendiente de autorización futura; no es un paso automático del plan.
 
 Elegir un módulo con pocas escrituras, pocas dependencias, reglas claras y resultados fáciles de comprobar. Evaluar también su uso real y reversibilidad.
 
@@ -482,6 +523,7 @@ Si dos reportes muestran cifras diferentes, determinar si representan reglas dis
 | Decisión | Prioridad / momento |
 |---|---|
 | Implementación y persistencia del control de publicación | Antes de abrir cualquier piloto |
+| Apertura de V2 a usuarios distintos de `superadmin` | No autorizada actualmente; requiere nueva decisión explícita |
 | Roles asignables, claves protegidas y acceso efectivo por usuario | Antes de delegar administración de accesos V2 |
 | Fuente de verdad y escritor por módulo | Antes de habilitar escrituras |
 | Estados del período, ajustes manuales, revisión y aprobación | Antes de modificar el guardado de cálculos o pagos |
@@ -489,7 +531,7 @@ Si dos reportes muestran cifras diferentes, determinar si representan reglas dis
 | Versión de fuentes, objetos SQL y reglas de cálculo | Antes de certificar equivalencia o reproducibilidad |
 | MySQL aislado y ejecución de pruebas de integración | Antes de validar importadores o consultas específicas |
 | Integración continua y configuración de despliegue | Preparación y base de V2 |
-| TypeScript y librería de componentes | Decidir para el frontend nuevo; requieren autorización si cambian dependencias |
+| Dependencias de Velzon SaaS | Conjunto autorizado para prueba reversible; carga dinámica y versiones verificadas. TypeScript no incorporado |
 | Análisis estático adicional | Incorporación gradual, con nivel inicial y línea base definidos |
 | Redis u otros cambios de infraestructura | Solo tras verificar la configuración real y medir necesidad |
 | Actualización de Laravel | Tarea independiente |
@@ -506,14 +548,14 @@ Estados de trabajo: **Pendiente · Inventario · Diseño · Desarrollo · Listo 
 | Correcciones prioritarias del sistema existente | Pendiente | Sistema actual | Por asignar | Clasificar impacto y alcance de cada hallazgo | Abrir fichas pequeñas de seguridad y consistencia | Referencias de la sección 3; implementación pendiente |
 | Confiabilidad de importaciones y procesos | Pendiente | Sistema actual | Por asignar | Inventario de consumidores y workers | Definir publicación de lotes y recuperación | Secciones 8 y 11; pendiente de ensayo |
 | Contrato de cálculo y revisiones | Pendiente | Sistema actual | Por asignar | Definir borrador/cierre y ajustes permitidos | Documentar una ejecución de incentivos y sus fuentes | Regla de negocio pendiente |
-| Base de V2 | Pendiente | No implementada | Por asignar | Preparación mínima | Definir activación y permisos | Pendiente |
+| Base de V2 | Desarrollo | Base técnica restringida; sin pantallas de demostración | Responsable del CRM | Medir despliegue real y validar el próximo módulo | Reutilizar componentes en el siguiente requerimiento | `tests/Feature/V2/V2FoundationTest.php`; compilación de Vite correcta |
 | Módulo piloto | Pendiente | Desactivado al implementarse | Por asignar | Selección e inventario | Comparar candidatos y elegir | Pendiente |
 | BI existente | Ya operativo en Vue | Fuera de este control propuesto | Responsable del CRM | Decidir si se incorpora a V2 | Mantenerlo y registrar aprendizajes | Historial del repositorio |
 
 Para cada módulo, completar una ficha con:
 
 1. Objetivo, alcance y exclusiones.
-2. Responsable, usuarios de piloto y alcance de datos.
+2. Responsable, cuentas superadmin del piloto interno y alcance de datos; cualquier ampliación de roles requiere decisión registrada.
 3. Pantallas, endpoints, consumidores, tablas, objetos SQL y escritores.
 4. Reglas de negocio y diferencias intencionales frente a la versión anterior.
 5. Permisos, publicación y fuente principal por etapa.
@@ -535,6 +577,10 @@ No marcar como completada una tarea sin evidencia. No registrar contraseñas, to
 | 2026-11-30 | Crear revisión documental V3; conservar el prefijo de aplicación `/v2` |
 | 2026-11-30 | Incorporar al plan control de publicación independiente, escritor único, reversión de datos y criterios de aceptación; su implementación queda pendiente |
 | 2026-11-30 | Incorporar los hallazgos de la auditoría transversal: seguridad, publicación de importaciones, recuperación de procesos, contratos de cálculo, revisiones, identidad, frescura de datos y pruebas de comportamiento; sin ejecutar cambios de aplicación |
+| 2026-12-01 | Seleccionar Velzon SaaS Laravel + Vue/Inertia, ubicado en `D:\Template-Velzon\Laravel_Vue\Laravel+Vue\saas`, como fuente visual de V2; integración y validación visual pendientes |
+| 2026-12-01 | Restringir la visibilidad y el acceso a V2 exclusivamente a `superadmin` durante la migración; piloto interno y apertura a otros roles solo mediante nueva decisión explícita |
+| 2026-12-01 | Implementar la base local con Velzon SaaS y sidebar vertical; Bootstrap 5.3.7 y Sass 1.77.6 autorizados por el responsable. Entrada independiente y pruebas de acceso |
+| 2026-12-01 | Autorizar la prueba del conjunto de librerías de Velzon y retirar el espacio de demostración. Conservar estilos, entrada y componentes reutilizables para requerimientos por módulo desde el menú habitual. Mantener restringida la base técnica a superadmin |
 
 ## 16. Instrucciones de trabajo al agente
 

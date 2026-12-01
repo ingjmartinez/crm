@@ -130,6 +130,13 @@ Route::middleware('auth')->group(function () {
     Route::post('/password/cambiar-obligatorio', [AuthController::class, 'forcePasswordChange'])->name('password.force.update');
 });
 
+Route::middleware([
+    'auth',
+    'force.password.change',
+    'role:superadmin',
+    \App\Http\Middleware\HandleV2InertiaRequests::class,
+])->prefix('v2')->name('v2.')->group(base_path('routes/v2.php'));
+
 Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureViewPermission::class])->group(function () {
     Route::get('/bi', [BiDashboardController::class, 'index'])
         ->middleware(\App\Http\Middleware\HandleBiInertiaRequests::class)
