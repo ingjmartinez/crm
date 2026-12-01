@@ -17,6 +17,7 @@
                                 <label class="form-label mb-0" for="view-permission-{{ $permissionIndex }}">{{ $page['name'] }}</label>
                                 <div class="small text-muted">{{ $page['permission'] }}</div>
                                 <input type="hidden" name="view_permissions[{{ $permissionIndex }}][permission]" value="{{ $page['permission'] }}">
+                                @error('view_permissions.'.$permissionIndex.'.permission') <div class="text-danger small" role="alert">{{ $message }}</div> @enderror
                             </div>
                             <div class="col-md-4">
                                 <select class="form-select form-select-sm" id="view-permission-{{ $permissionIndex }}" name="view_permissions[{{ $permissionIndex }}][access]">

@@ -139,6 +139,7 @@ class UserController extends Controller
     {
         return app(ViewPermissionCatalog::class)->items()
             ->whereNull('role')
+            ->whereIn('permission', Permission::query()->where('guard_name', 'web')->pluck('name')->all())
             ->unique('permission')
             ->sortBy(['module', 'path'])
             ->groupBy('module');

@@ -181,6 +181,30 @@ class UserViewPermissionTest extends TestCase
         ])->assertInvalid(['view_permissions.0.permission']);
     }
 
+    public function test_user_forms_only_submit_registered_page_permissions(): void
+    {
+        Mail::fake();
+        $this->actingAs($this->administrator());
+        $response = $this->get(route('usuarios.create'))->assertOk();
+        $pages = $response->viewData('viewPermissionsByModule')->flatten(1);
+        $this->assertNotEmpty($pages);
+        $this->assertLessThan(app(\App\ViewPermissionCatalog::class)->items()->whereNull('role')->unique('permission')->count(), $pages->count());
+        foreach ($pages as $page) {
+            $this->assertDatabaseHas('permissions', ['name' => $page['permission'], 'guard_name' => 'web']);
+        }
+        $this->post(route('usuarios.store'), [
+            'name' => 'Usuario desde formulario', 'email' => 'formulario@example.com', 'roles' => ['rh'],
+            'view_permissions' => $pages->map(fn (array $page): array => ['permission' => $page['permission'], 'access' => 'inherit'])->values()->all(),
+        ])->assertRedirect(route('usuarios.index'))->assertSessionHasNoErrors();
+        $target = User::query()->where('email', 'formulario@example.com')->firstOrFail();
+        $this->assertTrue($target->hasRole('rh'));
+        $this->get(route('usuarios.edit', $target))->assertOk()
+            ->assertViewHas('viewPermissionsByModule', fn ($modules): bool => $modules->flatten(1)->pluck('permission')->all() === $pages->pluck('permission')->all());
+        $this->withSession(['errors' => (new \Illuminate\Support\ViewErrorBag)->put('default', new \Illuminate\Support\MessageBag([
+            'view_permissions.0.permission' => 'Selecciona un permiso de página válido.',
+        ]))])->get(route('usuarios.create'))->assertOk()->assertSee('Selecciona un permiso de página válido.');
+    }
+
     public function test_user_with_only_bi_access_reaches_bi_and_other_pages_remain_forbidden(): void
     {
         Permission::findOrCreate('dashboard.bi.view', 'web');
