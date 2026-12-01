@@ -11,7 +11,12 @@ const props = defineProps({
 const datos = ref(null);
 const cargando = ref(false);
 const error = ref('');
+const cargandoMeta = ref(false);
+const errorMeta = ref('');
 let consulta;
+let consultaMeta;
+let versionCarga = 0;
+let metaConsultada = false;
 let temporizador;
 const formatDop = (amount) => 'DOP ' + new Intl.NumberFormat('es-DO', { maximumFractionDigits: 0 }).format(amount);
 const lecturasPorHora = computed(() => datos.value?.lecturasPorHora ?? []);
@@ -26,6 +31,33 @@ const promedioHistoricoVentas = computed(() => {
     const ventaHoy = Number(hourlyLatest.value.tradicional) + Number(hourlyLatest.value.noTradicional);
     return { promedio, porcentaje: ventaHoy / promedio * 100 };
 });
+async function cargarMeta(parametros, version) {
+    if (consultaMeta || metaConsultada) return;
+    const actual = new AbortController();
+    consultaMeta = actual;
+    cargandoMeta.value = true;
+    errorMeta.value = '';
+    const filtros = new URLSearchParams(parametros);
+    filtros.set('parte', 'meta');
+    try {
+        const respuesta = await fetch(props.url + '?' + filtros, {
+            headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: actual.signal,
+        });
+        const resultado = await respuesta.json();
+        if (!respuesta.ok) throw new Error('No se pudo actualizar la meta diaria. Las ventas siguen disponibles.');
+        if (version === versionCarga && datos.value) {
+            datos.value = { ...datos.value, metaDiaria: resultado.metaDiaria };
+            metaConsultada = true;
+        }
+    } catch (fallo) {
+        if (fallo.name !== 'AbortError' && version === versionCarga) errorMeta.value = fallo.message;
+    } finally {
+        if (consultaMeta === actual) {
+            consultaMeta = null;
+            cargandoMeta.value = false;
+        }
+    }
+}
 async function cargar({ silenciosa = false } = {}) {
     if (silenciosa && consulta) return;
     if (!silenciosa) consulta?.abort();
@@ -33,11 +65,18 @@ async function cargar({ silenciosa = false } = {}) {
     consulta = actual;
     cargando.value = true;
     if (!silenciosa) {
+        versionCarga++;
+        consultaMeta?.abort();
+        consultaMeta = null;
+        cargandoMeta.value = false;
+        metaConsultada = false;
+        errorMeta.value = '';
         error.value = '';
         datos.value = null;
     }
     try {
         const parametros = new URLSearchParams();
+        parametros.set('parte', 'ventas');
         if (props.empresa) parametros.set('empresa', props.empresa);
         if (props.ruta) parametros.set('ruta', props.ruta);
         if (props.encargado) parametros.set('encargado_id', props.encargado);
@@ -47,8 +86,9 @@ async function cargar({ silenciosa = false } = {}) {
         const resultado = await respuesta.json();
         if (!respuesta.ok) throw new Error(Object.values(resultado.errors ?? {}).flat().join(' ') || 'No se pudo consultar el día en curso de encargados.');
         if (consulta === actual) {
-            datos.value = resultado;
+            datos.value = { ...resultado, metaDiaria: silenciosa ? datos.value?.metaDiaria ?? resultado.metaDiaria : resultado.metaDiaria };
             error.value = '';
+            if (resultado.metaDiaria == null) cargarMeta(parametros, versionCarga);
         }
     } catch (fallo) {
         if (!silenciosa && fallo.name !== 'AbortError' && consulta === actual) error.value = fallo.message;
@@ -61,7 +101,7 @@ async function cargar({ silenciosa = false } = {}) {
 }
 watch(() => [props.url, props.empresa, props.ruta, props.encargado, props.revision], () => cargar(), { immediate: true });
 onMounted(() => { temporizador = window.setInterval(() => cargar({ silenciosa: true }), 60000); });
-onUnmounted(() => { consulta?.abort(); consulta = null; window.clearInterval(temporizador); });
+onUnmounted(() => { versionCarga++; consulta?.abort(); consulta = null; consultaMeta?.abort(); consultaMeta = null; window.clearInterval(temporizador); });
 const hourlyCards = computed(() => [
     { name: 'VENTAS ACUMULADAS', value: hourlyLatest.value ? formatDop(hourlyLatest.value.total) : '—', detail: 'Todas las categorías disponibles' },
     { name: 'PROMEDIO POR HORA', value: hourlyLatest.value ? formatDop(hourlyLatest.value.total / (Number(hourlyLatest.value.hora) - 6 + 1)) : '—', detail: hourlyLatest.value ? `Desde las 06:00 · ${Number(hourlyLatest.value.hora) - 6 + 1} horas` : 'Esperando captura' },
@@ -111,6 +151,8 @@ const hourlyChart = computed(() => {
         <div class="bi-title"><h2>DÍA EN CURSO ENCARGADOS <em>PARCIAL</em></h2><span>Lecturas horarias de LotoBet · {{ fechaLecturas }} · {{ lecturasPorHora.length }} lecturas hoy</span></div>
         <p v-if="error" class="bi-period-error" role="alert">{{ error }}</p>
         <p v-if="cargando" class="bi-caption" role="status">{{ datos ? 'Actualizando…' : 'Actualizando ventas del encargado…' }}</p>
+        <p v-if="cargandoMeta && datos" class="bi-caption" role="status">Calculando meta diaria…</p>
+        <p v-if="errorMeta && datos" class="bi-caption" role="status">{{ errorMeta }}</p>
         <div v-if="datos" class="bi-today-body">
             <div class="bi-today-cards">
                 <div v-for="card in hourlyCards" :key="card.name" class="bi-today-card">

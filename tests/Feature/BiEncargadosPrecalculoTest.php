@@ -17,6 +17,52 @@ use Tests\TestCase;
 
 class BiEncargadosPrecalculoTest extends TestCase
 {
+    public function test_reports_and_details_read_daily_json_by_date_across_chunks(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-01 13:00:00'));
+        $encargado = $this->financialFixtures();
+        DB::table('entradas_diario')->insert([
+            'id_viejo' => '0012', 'fecha' => '2026-11-01', 'cuenta' => '7001', 'debito' => 59000, 'credito' => 0,
+        ]);
+        foreach (range(27, 30) as $numero) {
+            DB::table('vt_usuarios_bet')->insert([
+                'agencia_id' => '12', 'producto_id' => '1', 'tipo' => 'tradicional',
+                'monto' => ($numero - 26) * 1000, 'fecha' => '2026-11-'.$numero.' 12:00:00',
+            ]);
+        }
+        $precalculo = app(PrecalculoEncargados::class);
+        for ($fecha = CarbonImmutable::parse('2026-11-30'); $fecha->greaterThanOrEqualTo('2026-11-19'); $fecha = $fecha->subDay()) {
+            $precalculo->generarDia($fecha);
+        }
+        DB::enableQueryLog();
+        foreach (['2026-11-27' => 4, '2026-11-19' => 12] as $desde => $cantidad) {
+            foreach ([[], ['encargado_id' => $encargado->id]] as $filtro) {
+                $datos = $this->getJson($this->url(['desde' => $desde, 'hasta' => '2026-11-30', ...$filtro]))
+                    ->assertOk()->assertJsonPath('estado', 'listo')->assertJsonPath('diasEsperados', $cantidad)
+                    ->assertJsonPath('encargados.0.total', 10000)->json();
+                $this->assertEquals($cantidad * 5000, $datos['encargados'][0]['rentabilidad']['metaPeriodo']);
+            }
+            $detalle = $this->getJson(route('bi.encargados.detalle', [
+                'agencia_id' => 1, 'encargado_id' => $encargado->id, 'desde' => $desde, 'hasta' => '2026-11-30',
+            ]))->assertOk()->assertJsonPath('estado', 'listo')->assertJsonPath('productos.0.total_ventas', 10000)->json();
+            $this->assertEquals(10000, $detalle['rentabilidad']['venta']);
+            $this->assertEquals($cantidad * 5000, $detalle['rentabilidad']['metaPeriodo']);
+            $this->assertCount($cantidad, $detalle['rentabilidad']['dias']);
+            $this->assertSame($desde, $detalle['rentabilidad']['dias'][0]['fecha']);
+            $this->assertSame('2026-11-30', $detalle['rentabilidad']['dias'][$cantidad - 1]['fecha']);
+        }
+        $consultas = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        $lecturas = $consultas->filter(fn (string $sql): bool => str_contains($sql, 'select * from "bi_encargado_dias"'));
+        $this->assertCount(18, $lecturas);
+        foreach ($lecturas as $sql) {
+            $this->assertStringContainsString('order by "fecha" asc', $sql);
+            $this->assertStringNotContainsString('order by "id"', $sql);
+        }
+        $this->assertTrue($lecturas->contains(fn (string $sql): bool => str_contains($sql, 'offset 10')));
+        $this->assertFalse($consultas->contains(fn (string $sql): bool => str_contains($sql, 'vt_usuarios_bet')));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

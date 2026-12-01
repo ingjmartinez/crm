@@ -64,10 +64,13 @@ const props = defineProps({
 
 const terminalesSinVentasDialog = ref(null);
 const busquedaSinVentas = ref('');
+const soloSinEncargado = ref(false);
 const terminalesSinVentasFiltradas = computed(() => (props.terminalesSinVentas ?? []).filter((row) =>
-    `${row.terminal} ${row.nombre}`.toLocaleLowerCase('es').includes(busquedaSinVentas.value.trim().toLocaleLowerCase('es'))));
+    (!soloSinEncargado.value || row.encargados?.length === 0)
+    && `${row.terminal} ${row.nombre} ${(row.encargados ?? []).join(' ')}`.toLocaleLowerCase('es').includes(busquedaSinVentas.value.trim().toLocaleLowerCase('es'))));
 function abrirTerminalesSinVentas() {
     busquedaSinVentas.value = '';
+    soloSinEncargado.value = false;
     terminalesSinVentasDialog.value?.showModal();
 }
 
@@ -921,13 +924,14 @@ function recalcularVentas() {
                 <label class="bi-zero-sales-search">Buscar terminal o nombre
                     <input v-model="busquedaSinVentas" type="search" placeholder="Terminal o nombre de agencia">
                 </label>
+                <label class="bi-zero-sales-unassigned"><input v-model="soloSinEncargado" type="checkbox"> Solo agencias sin encargado asignado</label>
                 <p class="bi-comparison-note" aria-live="polite">{{ formatNumber(terminalesSinVentasFiltradas.length) }} de {{ formatNumber(terminalesSinVentas.length) }} terminales</p>
                 <div v-if="terminalesSinVentasFiltradas.length" class="bi-comparison-scroll">
-                    <table><thead><tr><th scope="col">Terminal</th><th scope="col">Nombre de agencia</th></tr></thead>
-                        <tbody><tr v-for="row in terminalesSinVentasFiltradas" :key="row.terminal"><td><b>{{ row.terminal }}</b></td><td>{{ row.nombre }}</td></tr></tbody>
+                    <table><thead><tr><th scope="col">Terminal</th><th scope="col">Nombre de agencia</th><th scope="col">Encargado</th></tr></thead>
+                        <tbody><tr v-for="row in terminalesSinVentasFiltradas" :key="row.terminal"><td><b>{{ row.terminal }}</b></td><td>{{ row.nombre }}</td><td>{{ row.encargados?.join(', ') || 'Sin encargado asignado' }}</td></tr></tbody>
                     </table>
                 </div>
-                <p v-else class="bi-caption">{{ busquedaSinVentas.trim() ? 'No hay coincidencias con la búsqueda.' : 'Todas las terminales activas tienen ventas de loterías.' }}</p>
+                <p v-else class="bi-caption">{{ busquedaSinVentas.trim() || soloSinEncargado ? 'No hay agencias que coincidan con los filtros.' : 'Todas las terminales activas tienen ventas de loterías.' }}</p>
             </template>
             <p v-else class="bi-caption">El detalle de terminales no está disponible. Espera la próxima lectura de ventas.</p>
         </dialog>

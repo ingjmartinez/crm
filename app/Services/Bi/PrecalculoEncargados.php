@@ -85,7 +85,7 @@ class PrecalculoEncargados
         }
         $terminal = ltrim(trim((string) $agencia->terminal), '0') ?: '0';
         $porFecha = [];
-        foreach ($consulta->lazyById(10) as $dia) {
+        foreach ((clone $consulta)->orderBy('fecha')->lazy(10) as $dia) {
             $porFecha[$dia->fecha->toDateString()] = ['con_datos' => $dia->con_ventas, 'ventas' => $dia->ventas[$terminal] ?? []];
         }
         $minimos = BiEncargadoConfiguracion::minimosCompartidos();
@@ -117,7 +117,7 @@ class PrecalculoEncargados
             $evaluacion = app(MetasRentabilidadEncargados::class)->aplicar(['diasEsperados' => $esperados,
                 'encargados' => [['id' => 0, 'total' => $venta, 'ventas' => $ventasProductos,
                     'terminales' => [['terminal' => (string) $agencia->terminal, 'total' => $venta, 'ventas' => $ventasProductos]]]]],
-                $consulta->lazyById(10), $desde, $hasta, $pago, true, $distribucion);
+                (clone $consulta)->orderBy('fecha')->lazy(10), $desde, $hasta, $pago, true, $distribucion);
             $finanzas = ['rentabilidad' => $evaluacion['encargados'][0]['terminales'][0]['rentabilidad'],
                 'porcentajePago' => $pago, 'formula' => $evaluacion['formula'], 'distribucion' => $distribucion];
             if ($distribucion !== null) {
@@ -181,9 +181,9 @@ class PrecalculoEncargados
             return [...$this->periodoPendiente($desde, $hasta), 'minimos' => $minimos, 'porcentajePago' => $pago, 'distribucion' => $distribucion];
         }
 
-        $reporte = $rendimiento->consultar($filtros, $consultaDias->lazyById(10));
+        $reporte = $rendimiento->consultar($filtros, (clone $consultaDias)->orderBy('fecha')->lazy(10));
         if ($pago !== null) {
-            $reporte = app(MetasRentabilidadEncargados::class)->aplicar($reporte, $consultaDias->lazyById(10), $desde, $hasta, $pago, false, $distribucion);
+            $reporte = app(MetasRentabilidadEncargados::class)->aplicar($reporte, (clone $consultaDias)->orderBy('fecha')->lazy(10), $desde, $hasta, $pago, false, $distribucion);
         }
 
         return [...$reporte, 'porcentajePago' => $pago, 'estado' => 'listo',

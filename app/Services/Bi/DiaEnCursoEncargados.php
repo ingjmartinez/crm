@@ -26,6 +26,9 @@ class DiaEnCursoEncargados
             ->whereHas('encargadosZona', fn (Builder $query) => $query->where('puesto', 'encargado')->whereNotNull('empleado_id')
                 ->when($filtros['encargado_id'] ?? null, fn (Builder $query, int|string $id) => $query->whereKey($id)))
             ->orderBy('id')->get(['agencias.id', 'terminal', 'ruta']);
+        if (($filtros['parte'] ?? null) === 'meta') {
+            return ['metaDiaria' => $this->metaDiaria($agencias)];
+        }
         $porTerminal = $agencias->unique(fn (Agencia $agencia): string => $this->terminal($agencia->terminal))
             ->keyBy(fn (Agencia $agencia): string => $this->terminal($agencia->terminal));
         $hoy = CarbonImmutable::today();
@@ -41,7 +44,7 @@ class DiaEnCursoEncargados
             'lecturasSemanaAnterior' => $previas->map(fn (array $lectura): array => ['hora' => $lectura['hora'], 'total' => $lectura['total']])->values()->all(),
             'rutasConMasVenta' => collect($actuales->last()['rutas'] ?? [])->sortDesc()->take(10)
                 ->map(fn (float $monto, string $nombre): array => ['nombre' => $nombre, 'monto' => $monto])->values()->all(),
-            'metaDiaria' => $this->metaDiaria($agencias),
+            'metaDiaria' => ($filtros['parte'] ?? null) === 'ventas' ? null : $this->metaDiaria($agencias),
             'cantidadTerminales' => $porTerminal->count(),
         ];
     }

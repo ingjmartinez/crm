@@ -7,6 +7,79 @@ use Symfony\Component\Process\Process;
 
 class BiEncargadosPanelTest extends TestCase
 {
+    public function test_sales_remain_visible_while_the_goal_loads_and_old_goals_cannot_cross_filters(): void
+    {
+        $script = <<<'JS'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { computed, ref, reactive, watch, nextTick, effectScope } from 'vue';
+const source = readFileSync(process.argv[1], 'utf8');
+const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*;$/gm, '');
+const props = reactive({url:'/dia',empresa:'A',ruta:'R1',encargado:'1',revision:0});
+const pending=[];
+const fetch=(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}));
+let cleanup;
+const scope=effectScope();
+globalThis.window={clearInterval(){}};
+const panel=scope.run(()=>new Function('computed','ref','watch','onMounted','onUnmounted','defineProps','compareHourlySales','fetch',script+'\nreturn {datos,cargando,cargandoMeta,errorMeta,promedioHistoricoVentas};')(
+computed,ref,watch,()=>{},callback=>{cleanup=callback;},()=>props,()=>null,fetch));
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(new URL(pending[0].url,'http://localhost').searchParams.get('parte'),'ventas');
+const sales={lecturasPorHora:[{hora:9,total:100,tradicional:100,noTradicional:0}],metaDiaria:null};
+pending[0].resolve({ok:true,json:async()=>sales});
+await flush();
+assert.equal(panel.datos.value.lecturasPorHora[0].total,100);
+assert.equal(panel.cargando.value,false);
+assert.equal(panel.cargandoMeta.value,true);
+assert.equal(pending.length,2);
+assert.equal(new URL(pending[1].url,'http://localhost').searchParams.get('parte'),'meta');
+props.encargado='2';await nextTick();
+assert.equal(pending[1].options.signal.aborted,true);
+pending[2].resolve({ok:true,json:async()=>sales});await flush();
+pending[1].resolve({ok:true,json:async()=>({metaDiaria:999})});await flush();
+assert.equal(panel.datos.value.metaDiaria,null);
+pending[3].resolve({ok:false,json:async()=>({})});await flush();
+assert.ok(panel.errorMeta.value);
+assert.equal(panel.datos.value.lecturasPorHora[0].total,100);
+assert.equal(panel.cargandoMeta.value,false);
+props.revision++;await nextTick();
+pending[4].resolve({ok:true,json:async()=>sales});await flush();
+pending[5].resolve({ok:true,json:async()=>({metaDiaria:200})});await flush();
+assert.equal(panel.promedioHistoricoVentas.value.porcentaje,50);
+cleanup();scope.stop();
+JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script,
+            dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/DiaEnCursoEncargados.vue']);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
+    public function test_zero_sales_can_filter_unassigned_agencies_and_search_manager_names(): void
+    {
+        $script = <<<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {computed,ref} from 'vue';
+const source=readFileSync(process.argv[1],'utf8');
+const script=source.slice(source.indexOf('const busquedaSinVentas ='),source.indexOf('function abrirTerminalesSinVentas()'));
+const props={terminalesSinVentas:[{terminal:'1',nombre:'Uno',encargados:['Ana Perez']},{terminal:'2',nombre:'Dos',encargados:[]}]};
+const panel=new Function('ref','computed','props',script+'return {busquedaSinVentas,soloSinEncargado,terminalesSinVentasFiltradas};')(ref,computed,props);
+assert.equal(panel.terminalesSinVentasFiltradas.value.length,2);
+panel.soloSinEncargado.value=true;
+assert.equal(panel.terminalesSinVentasFiltradas.value[0].terminal,'2');
+panel.busquedaSinVentas.value='Uno';
+assert.equal(panel.terminalesSinVentasFiltradas.value.length,0);
+panel.soloSinEncargado.value=false;panel.busquedaSinVentas.value='Ana';
+assert.equal(panel.terminalesSinVentasFiltradas.value[0].terminal,'1');
+props.terminalesSinVentas=null;panel.busquedaSinVentas.value='';
+assert.deepEqual(panel.terminalesSinVentasFiltradas.value,[]);
+JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script,
+            dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/Dashboard.vue']);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
     public function test_independent_current_day_chart_reloads_on_manager_changes_and_ignores_stale_responses(): void
     {
         $script = <<<'JS'

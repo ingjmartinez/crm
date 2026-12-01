@@ -82,6 +82,37 @@ class AgenciaTerminalCatalogo
 
     /**
      * @param  array<int, array{terminal: string, nombre: string}>|null  $sinVentas
+     * @return array<int, array{terminal: string, nombre: string, encargados: array<int, string>}>|null
+     */
+    public function asignacionesSinVentas(?array $sinVentas): ?array
+    {
+        if ($sinVentas === null || $sinVentas === []) {
+            return $sinVentas;
+        }
+
+        $asignaciones = [];
+        $terminales = array_fill_keys(array_column($sinVentas, 'terminal'), true);
+        $agencias = Agencia::lotobet()->where('estatus', 1)
+            ->whereHas('encargadosZona', fn (Builder $query) => $query->where('puesto', 'encargado')->whereNotNull('empleado_id'))
+            ->with(['encargadosZona' => fn (BelongsToMany $relacion) => $relacion->where('puesto', 'encargado')->whereNotNull('empleado_id')])
+            ->get(['agencias.id', 'terminal']);
+        foreach ($agencias as $agencia) {
+            $terminal = ltrim(trim((string) $agencia->terminal), '0') ?: '0';
+            if (! isset($terminales[$terminal])) {
+                continue;
+            }
+            foreach ($agencia->encargadosZona as $encargado) {
+                $asignaciones[$terminal][$encargado->id] = trim($encargado->nombre.' '.$encargado->apellido);
+            }
+        }
+
+        return array_map(fn (array $agencia): array => [
+            ...$agencia, 'encargados' => array_values($asignaciones[$agencia['terminal']] ?? []),
+        ], $sinVentas);
+    }
+
+    /**
+     * @param  array<int, array{terminal: string, nombre: string}>|null  $sinVentas
      * @return array<int, array{id: int, nombre: string, cantidadTerminales: int, terminalesSinVentas: array|null}>
      */
     public function encargadosHoy(?array $sinVentas, ?string $empresa = null, ?string $ruta = null): array

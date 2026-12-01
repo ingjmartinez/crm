@@ -1024,6 +1024,54 @@ class BiModuleTest extends TestCase
         $this->assertSame(0, $catalogo->encargadosHoy([], 'Grupo Joselito', 'R2')[0]['cantidadTerminales']);
     }
 
+    public function test_zero_sales_identifies_assigned_and_unassigned_terminals(): void
+    {
+        $ana = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1, 'nombre' => 'Ana', 'apellido' => 'Perez']);
+        $provisional = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => null]);
+        foreach (['001', '1', '002', '003'] as $terminal) {
+            $agencia = Agencia::query()->create(['terminal' => $terminal, 'sistema' => 'LOTOBET', 'estatus' => 1]);
+            if ($terminal === '1') {
+                $ana->agencias()->attach($agencia);
+            } elseif ($terminal === '002') {
+                $provisional->agencias()->attach($agencia);
+            }
+        }
+        $catalogo = app(AgenciaTerminalCatalogo::class);
+        $filas = $catalogo->asignacionesSinVentas($catalogo->activas());
+        $this->assertCount(3, $filas);
+        $this->assertSame(['Ana Perez'], $filas[0]['encargados']);
+        $this->assertSame([], $filas[1]['encargados']);
+        $this->assertSame([], $filas[2]['encargados']);
+        $this->assertNull($catalogo->asignacionesSinVentas(null));
+        $this->assertSame([], $catalogo->asignacionesSinVentas([]));
+    }
+
+    public function test_managers_sales_load_without_waiting_for_the_historical_goal(): void
+    {
+        $encargado = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
+        $agencia = Agencia::query()->create(['terminal' => '1', 'sistema' => 'LOTOBET', 'estatus' => 1]);
+        $encargado->agencias()->attach($agencia);
+        DB::table('catalogo_juegos')->insert(['producto_id' => '1', 'tipo' => 'Tradicional']);
+        BiVentaHora::factory()->create(['productos_terminales' => ['1' => ['1' => 100]]]);
+        DB::table('ventas_online_promedios_historicos')->insert([
+            'tipo_categoria' => 'tradicional', 'monto_promedio' => 1, 'meses_incluidos' => '["2026-10"]',
+        ]);
+        DB::table('vt_usuarios_bet')->insert([
+            'agencia_id' => '1', 'producto_id' => '1', 'tipo' => 'Tradicional', 'monto' => 3100, 'fecha' => '2026-10-01 00:00:00',
+        ]);
+        $this->withoutMiddleware();
+        DB::enableQueryLog();
+        $this->getJson(route('bi.encargados.dia', ['parte' => 'ventas', 'encargado_id' => $encargado->id]))
+            ->assertOk()->assertJsonPath('lecturasPorHora.0.total', 100)->assertJsonPath('metaDiaria', null);
+        $this->assertFalse(collect(DB::getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'vt_usuarios_bet') || str_contains($query['query'], 'ventas_online_promedios_historicos')));
+        DB::flushQueryLog();
+        $this->getJson(route('bi.encargados.dia', ['parte' => 'meta', 'encargado_id' => $encargado->id]))
+            ->assertOk()->assertExactJson(['metaDiaria' => 100]);
+        $this->assertFalse(collect(DB::getQueryLog())->contains(fn (array $query): bool => str_contains($query['query'], 'bi_venta_horas')));
+        DB::disableQueryLog();
+        $this->getJson(route('bi.encargados.dia', ['parte' => 'invalida']))->assertUnprocessable()->assertJsonValidationErrors('parte');
+    }
+
     public function test_managers_current_day_chart_filters_assignments_and_comparison_without_changing_dashboard(): void
     {
         $ana = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
@@ -1176,9 +1224,9 @@ class BiModuleTest extends TestCase
             'X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'Bi/Dashboard',
             'X-Inertia-Partial-Data' => 'terminalesSinVentas',
         ])->get(route('bi.index'))->assertOk()->assertJsonPath('props.terminalesSinVentas', [
-            ['terminal' => '5', 'nombre' => 'Agencia 5'],
-            ['terminal' => '6', 'nombre' => 'Agencia 6'],
-            ['terminal' => '7', 'nombre' => 'Agencia 7'],
+            ['terminal' => '5', 'nombre' => 'Agencia 5', 'encargados' => []],
+            ['terminal' => '6', 'nombre' => 'Agencia 6', 'encargados' => []],
+            ['terminal' => '7', 'nombre' => 'Agencia 7', 'encargados' => []],
         ]);
 
         $this->get(route('bi.index', ['empresa' => 'Empresa A', 'zona' => 'Norte', 'ruta' => 'R1']))
@@ -1187,9 +1235,9 @@ class BiModuleTest extends TestCase
         $lectura->update(['productos_terminales' => ['4' => ['1' => 1]]]);
         $this->get(route('bi.index', ['empresa' => 'Empresa A', 'zona' => 'Norte', 'ruta' => 'R1']))
             ->assertOk()->assertJsonPath('props.terminalesSinVentas', [
-                ['terminal' => '1', 'nombre' => 'Agencia 1'],
-                ['terminal' => '2', 'nombre' => 'Agencia 2'],
-                ['terminal' => '3', 'nombre' => 'Agencia 3'],
+                ['terminal' => '1', 'nombre' => 'Agencia 1', 'encargados' => []],
+                ['terminal' => '2', 'nombre' => 'Agencia 2', 'encargados' => []],
+                ['terminal' => '3', 'nombre' => 'Agencia 3', 'encargados' => []],
             ]);
     }
 

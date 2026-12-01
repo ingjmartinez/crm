@@ -182,7 +182,7 @@ class DashboardController extends Controller
             'mensajeRecalculo' => session('biRecalculo'),
             'terminales' => fn () => $catalogo->paginar($busqueda, $zona, $empresa, $ruta, $snapshot),
             'horaVentasCatalogo' => $snapshot?->hora,
-            'terminalesSinVentas' => $sinVentas,
+            'terminalesSinVentas' => fn () => $catalogo->asignacionesSinVentas($sinVentas),
             'encargadosTerminalesHoy' => fn () => $catalogo->encargadosHoy($sinVentas, $empresa, $ruta),
             'zonas' => fn () => $catalogo->zonas($empresa),
             'zonaSeleccionada' => $zona,

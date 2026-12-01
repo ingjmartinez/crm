@@ -24,6 +24,7 @@ class ConsultarDiaEncargadosRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'parte' => ['sometimes', Rule::in(['ventas', 'meta'])],
             'empresa' => ['nullable', 'string', 'max:100'],
             'ruta' => ['nullable', 'string', 'max:100'],
             'encargado_id' => ['nullable', 'integer', Rule::exists('zona_encargado', 'id')->where('puesto', 'encargado')->whereNotNull('empleado_id')],
@@ -34,6 +35,7 @@ class ConsultarDiaEncargadosRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'parte.in' => 'Seleccione ventas o meta para consultar el panel.',
             'empresa.string' => 'La empresa debe ser texto.',
             'empresa.max' => 'La empresa no puede superar 100 caracteres.',
             'ruta.string' => 'La ruta debe ser texto.',
