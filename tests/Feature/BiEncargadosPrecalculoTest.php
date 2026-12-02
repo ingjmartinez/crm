@@ -17,6 +17,77 @@ use Tests\TestCase;
 
 class BiEncargadosPrecalculoTest extends TestCase
 {
+    public function test_today_uses_only_latest_hourly_accumulation_in_filtered_reports_and_daily_charts(): void
+    {
+        $encargado = $this->fixtures();
+        $this->travelTo(CarbonImmutable::parse('2026-09-02 13:00:00'));
+        $this->createHourlyTable();
+        DB::table('catalogo_juegos')->insert([
+            ['producto_id' => '1', 'tipo' => 'Tradicional'],
+            ['producto_id' => '2', 'tipo' => 'No tradicional'],
+            ['producto_id' => '3', 'tipo' => 'Recargas'],
+        ]);
+        $servicio = app(PrecalculoEncargados::class);
+        $servicio->generarRango(CarbonImmutable::parse('2026-09-01'), CarbonImmutable::parse('2026-09-02'));
+        foreach ([9 => 100, 12 => 250] as $hora => $monto) {
+            DB::table('bi_venta_horas')->insert(['fecha' => '2026-09-02', 'hora' => $hora,
+                'productos_terminales' => json_encode(['00012' => ['1' => $monto, '2' => 50, '3' => 900], '13' => ['1' => 9000]]),
+                'capturado_en' => '2026-09-02 '.$hora.':00:00']);
+        }
+        $filtros = ['desde' => '2026-09-01', 'hasta' => '2026-09-02', 'encargado_id' => $encargado->id, 'empresa' => 'A', 'ruta' => 'R1'];
+        $this->getJson($this->url($filtros))->assertOk()->assertJsonPath('encargados.0.total', 6000)->assertJsonPath('parcial', false);
+        $filtros['incluir_hoy'] = 1;
+        $this->getJson($this->url($filtros))->assertOk()->assertJsonPath('parcial', true)
+            ->assertJsonPath('encargados.0.total', 6300)->assertJsonPath('diasEsperados', 2)
+            ->assertJsonPath('diasConDatos', 1)->assertJsonPath('diasParciales', 1)->assertJsonPath('diasSinDatos', 0)
+            ->assertJsonPath('encargados.0.minimos.tradicional.diasIncumplidos', 1)
+            ->assertJsonPath('encargados.0.minimos.tradicional.diasParciales', 1);
+        $this->getJson(route('bi.encargados.detalle', ['agencia_id' => 1, ...$filtros]))->assertOk()
+            ->assertJsonPath('productos.0.total_ventas', 6250)->assertJsonPath('productos.0.dias.1.venta', 250)
+            ->assertJsonPath('productos.0.dias.1.parcial', true)->assertJsonPath('productos.0.dias.1.cumple', null)
+            ->assertJsonPath('productos.1.dias.1.venta', 50);
+        DB::table('bi_venta_horas')->where('hora', 12)->update(['productos_terminales' => json_encode(['12' => ['1' => 500, '2' => 80]])]);
+        $this->getJson($this->url($filtros))->assertOk()->assertJsonPath('encargados.0.total', 6580);
+        $this->getJson($this->url([...$filtros, 'empresa' => 'B']))->assertOk()->assertJsonCount(0, 'encargados');
+        Queue::assertNothingPushed();
+    }
+
+    public function test_first_day_of_month_needs_no_closed_precalculation_and_missing_live_reading_remains_partial(): void
+    {
+        $encargado = $this->financialFixtures();
+        $this->travelTo(CarbonImmutable::parse('2026-09-01 07:00:00'));
+        $this->createHourlyTable();
+        $filtros = ['desde' => '2026-09-01', 'hasta' => '2026-09-01', 'incluir_hoy' => 1, 'encargado_id' => $encargado->id];
+        $this->getJson($this->url($filtros))->assertOk()->assertJsonPath('estado', 'listo')->assertJsonPath('diasEsperados', 1)
+            ->assertJsonPath('diasParciales', 1)->assertJsonPath('diasSinDatos', 0)->assertJsonPath('lecturaHoyEn', null)
+            ->assertJsonPath('encargados.0.total', 0)->assertJsonPath('encargados.0.rentabilidad.diasIncumplidos', 0)
+            ->assertJsonPath('encargados.0.rentabilidad.diasParciales', 1)->assertJsonPath('encargados.0.rentabilidad.metaPeriodo', 5000);
+        $this->getJson(route('bi.encargados.detalle', ['agencia_id' => 1, ...$filtros]))->assertOk()
+            ->assertJsonPath('productos.0.dias.0.venta', null)->assertJsonPath('productos.0.dias.0.cumple', null)
+            ->assertJsonPath('rentabilidad.dias.0.parcial', true)->assertJsonPath('rentabilidad.dias.0.venta', null);
+        DB::table('catalogo_juegos')->insert(['producto_id' => '1', 'tipo' => 'Tradicional']);
+        DB::table('bi_venta_horas')->insert(['fecha' => '2026-09-01', 'hora' => 7,
+            'productos_terminales' => json_encode(['12' => ['1' => 7000]]), 'capturado_en' => '2026-09-01 07:00:00']);
+        $this->getJson($this->url($filtros))->assertOk()->assertJsonPath('encargados.0.total', 7000)
+            ->assertJsonPath('encargados.0.rentabilidad.venta', 7000)->assertJsonPath('encargados.0.rentabilidad.diasCumplidos', 0);
+        $this->getJson(route('bi.encargados.detalle', ['agencia_id' => 1, ...$filtros]))->assertOk()
+            ->assertJsonPath('rentabilidad.dias.0.venta', 7000)->assertJsonPath('rentabilidad.dias.0.cumple', null);
+        Queue::assertNothingPushed();
+        $this->assertDatabaseCount('bi_encargado_dias', 0);
+    }
+
+    private function createHourlyTable(): void
+    {
+        Schema::create('bi_venta_horas', function (Blueprint $table): void {
+            $table->id();
+            $table->date('fecha');
+            $table->unsignedTinyInteger('hora');
+            $table->json('productos_terminales')->nullable();
+            $table->dateTime('capturado_en');
+            $table->unique(['fecha', 'hora']);
+        });
+    }
+
     public function test_reports_and_details_read_daily_json_by_date_across_chunks(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-01 13:00:00'));

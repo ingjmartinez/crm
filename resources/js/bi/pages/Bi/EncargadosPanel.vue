@@ -45,6 +45,7 @@ const preparando = ref(false);
 const minimosEditados = ref(false);
 const detalleSeleccionado = ref(null);
 let reintento;
+let refresco;
 const buscar = ref('');
 const buscarAgencia = ref('');
 const productoDetalle = ref('');
@@ -87,19 +88,24 @@ const cantidadAgenciasIncumplidas = computed(() => new Set(filasAgencias.value.f
     .map((fila) => `${fila.encargado.id}:${fila.terminal.terminal}`)).size);
 const montoMeta = (valor) => valor === null ? 'Sin definir' : moneda(valor);
 const dias = (valor) => valor === null ? 'Sin evaluar' : valor;
-watch(filasAgencias, () => { pagina.value = 1; });
+watch(filasAgencias, () => { pagina.value = Math.min(pagina.value, totalPaginas.value); });
+watch([buscarAgencia, productoDetalle, soloIncumplidas], () => { pagina.value = 1; });
 
-async function cargar() {
-    detalleSeleccionado.value = null;
+async function cargar({ silenciosa = false } = {}) {
+    if (silenciosa && consulta) return;
+    if (!silenciosa) detalleSeleccionado.value = null;
     clearTimeout(reintento);
+    clearTimeout(refresco);
     consulta?.abort();
     const actual = new AbortController();
     consulta = actual;
     cargando.value = true;
-    error.value = '';
-    resultado.value = null;
+    if (!silenciosa) {
+        error.value = '';
+        resultado.value = null;
+    }
     try {
-        const parametros = new URLSearchParams({ desde: props.desde, hasta: props.hasta });
+        const parametros = new URLSearchParams({ desde: props.desde, hasta: props.hasta, incluir_hoy: '1' });
         if (props.empresa) parametros.set('empresa', props.empresa);
         if (props.ruta) parametros.set('ruta', props.ruta);
         if (props.encargado) parametros.set('encargado_id', props.encargado);
@@ -120,15 +126,26 @@ async function cargar() {
             preparando.value = datos.estado === 'preparando';
             if (datos.estado === 'pendiente_manual') throw new Error(datos.mensaje);
             if (preparando.value) {
-                reintento = setTimeout(cargar, 5000);
+                reintento = setTimeout(() => cargar({ silenciosa: true }), 5000);
             } else {
+                if (!resultado.value && datos.parcial) soloIncumplidas.value = false;
                 resultado.value = datos;
+                error.value = '';
             }
         }
     } catch (fallo) {
-        if (fallo.name !== 'AbortError' && consulta === actual) error.value = fallo.message;
+        if (fallo.name !== 'AbortError' && consulta === actual) {
+            preparando.value = false;
+            if (!silenciosa || !resultado.value) error.value = fallo.message;
+        }
     } finally {
-        if (consulta === actual) cargando.value = false;
+        if (consulta === actual) {
+            cargando.value = false;
+            consulta = null;
+            if (!preparando.value && typeof window !== 'undefined') {
+                refresco = window.setTimeout(() => cargar({ silenciosa: true }), 60000);
+            }
+        }
     }
 }
 function abrirDetalle(fila) {
@@ -170,8 +187,8 @@ watch(() => props.metaAbierta, (abierta) => {
     if (abierta) modalMeta.value?.showModal();
     else if (modalMeta.value?.open) modalMeta.value.close();
 }, { flush: 'post' });
-watch(() => [props.empresa, props.ruta, props.encargado, props.desde, props.hasta, props.revision], cargar, { immediate: true });
-onUnmounted(() => { consulta?.abort(); clearTimeout(reintento); });
+watch(() => [props.empresa, props.ruta, props.encargado, props.desde, props.hasta, props.revision], () => cargar(), { immediate: true });
+onUnmounted(() => { consulta?.abort(); consulta = null; clearTimeout(reintento); clearTimeout(refresco); });
 </script>
 
 <template>
@@ -193,13 +210,14 @@ onUnmounted(() => { consulta?.abort(); clearTimeout(reintento); });
             <p v-if="error" class="bi-period-error" role="alert">{{ error }}</p>
         </dialog>
         <p v-if="mensajeGuardado" class="green" role="status">{{ mensajeGuardado }}</p>
-        <p v-if="cargando" class="bi-notice" role="status">Cargando el rendimiento de encargados…</p>
+        <p v-if="cargando && !resultado" class="bi-notice" role="status">Cargando el rendimiento de encargados…</p>
         <p v-if="error" class="bi-period-error" role="alert">{{ error }}</p>
         <p v-if="preparando && !error" class="bi-notice" role="status">Este período se está preparando en segundo plano. Los datos aparecerán automáticamente al terminar.</p>
         <template v-if="resultado">
+            <p v-if="resultado.parcial" class="bi-notice" role="status">Hoy está en curso. Las ventas del período incluyen el último acumulado disponible de hoy{{ resultado.lecturaHoyEn ? ` (${resultado.lecturaHoyEn})` : ', esperando captura' }} y se actualizan automáticamente. Hoy no cuenta todavía como cumplido ni incumplido.</p>
             <p v-if="resultado.calculadoEn" class="bi-caption">Última actualización del informe: {{ resultado.calculadoEn }}</p>
-            <p class="bi-caption">{{ resultado.desde }} — {{ resultado.hasta || 'Sin días cerrados' }} · {{ resultado.diasEsperados }} días en la meta · {{ resultado.diasConDatos }} días evaluados · {{ resultado.diasEsperados - resultado.diasConDatos }} sin datos.</p>
-            <p v-if="resultado.diasConDatos < resultado.diasEsperados" class="bi-period-error" role="status">La meta incluye todos los días del período. Los días sin datos no se cuentan como cumplidos ni incumplidos; la venta y el avance están pendientes de completar.</p>
+            <p class="bi-caption">{{ resultado.desde }} — {{ resultado.hasta || 'Sin días cerrados' }} · {{ resultado.diasEsperados }} días en la meta · {{ resultado.diasConDatos }} días cerrados evaluados · {{ resultado.diasParciales || 0 }} en curso · {{ resultado.diasSinDatos ?? resultado.diasEsperados - resultado.diasConDatos }} sin datos.</p>
+            <p v-if="(resultado.diasSinDatos ?? resultado.diasEsperados - resultado.diasConDatos) > 0" class="bi-period-error" role="status">La meta incluye todos los días del período. Los días sin datos no se cuentan como cumplidos ni incumplidos; la venta y el avance están pendientes de completar.</p>
             <RentabilidadEncargados v-if="resultado.evaluacion === 'rentabilidad'" :resultado="resultado" @ver="detalleSeleccionado = $event" />
             <template v-else>
             <div class="bi-kpi-grid encargados-categorias">

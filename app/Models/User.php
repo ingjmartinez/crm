@@ -6,6 +6,8 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Models\Permission;
@@ -57,6 +59,16 @@ class User extends Authenticatable
     public function favoritos(): HasMany
     {
         return $this->hasMany(UserFavorito::class);
+    }
+
+    public function vinculoEmpleado(): HasOne
+    {
+        return $this->hasOne(UsuarioEmpleado::class);
+    }
+
+    public function empleado(): HasOneThrough
+    {
+        return $this->hasOneThrough(Empleado::class, UsuarioEmpleado::class, 'user_id', 'id', 'id', 'empleado_id');
     }
 
     /** @return BelongsToMany<Permission, $this> */

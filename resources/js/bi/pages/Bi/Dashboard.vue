@@ -12,6 +12,8 @@ const props = defineProps({
     modulo: { type: String, required: true },
     menuUrl: { type: String, required: true },
     biUrl: { type: String, required: true },
+    incidenciasUrl: { type: String, default: null },
+    incidenciasActivas: { type: Object, default: () => ({}) },
     encargadosUrl: { type: String, required: true },
     diaEncargadosUrl: { type: String, required: true },
     encargadosMinimosUrl: { type: String, required: true },
@@ -84,6 +86,7 @@ const tabs = [
 ];
 const periods = ['5 días', '15 días', 'Último mes', '30 días', '60 días', '90 días', 'Todo'];
 const activeTab = ref('dashboard');
+const periodosDisponibles = computed(() => activeTab.value === 'encargados' ? ['Mes actual', ...periods] : periods);
 const activePeriod = ref('5 días');
 const activeView = ref('Monto');
 const activeSalesView = ref('Monto');
@@ -210,9 +213,20 @@ const alcancePanel = computed(() => [company.value, zone.value, routeFilter.valu
 const search = ref('');
 const catalogSearch = ref(props.busquedaTerminal);
 const toDate = (date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
-const referenceDate = () => new Date(`${props.periodoVentas.ultimaFecha || props.periodoVentas.hasta}T12:00:00`);
+const referenceDate = () => new Date(`${activeTab.value === 'encargados' ? props.fechaLecturas : props.periodoVentas.ultimaFecha || props.periodoVentas.hasta}T12:00:00`);
 const from = ref(props.periodoVentas.desde);
 const until = ref(props.periodoVentas.hasta);
+const periodoEncargados = ref({ desde: props.fechaLecturas.slice(0, 7) + '-01', hasta: props.fechaLecturas });
+let periodoGeneralAnterior;
+let periodoEncargadosAutomatico = true;
+watch(() => props.fechaLecturas, (fecha) => {
+    if (!periodoEncargadosAutomatico) return;
+    periodoEncargados.value = { desde: fecha.slice(0, 7) + '-01', hasta: fecha };
+    if (activeTab.value === 'encargados') {
+        from.value = periodoEncargados.value.desde;
+        until.value = fecha;
+    }
+});
 const periodError = ref('');
 const filterLoading = ref(false);
 let filterRequestId = 0;
@@ -621,14 +635,28 @@ function selectPeriod(period) {
     activePeriod.value = period;
     const days = { '5 días': 5, '15 días': 15, 'Último mes': 30, '30 días': 30, '60 días': 60, '90 días': 90 }[period];
     const end = referenceDate();
-    from.value = days ? toDate(new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1)) : (props.periodoVentas.primeraFecha || toDate(end));
+    from.value = period === 'Mes actual' ? toDate(new Date(end.getFullYear(), end.getMonth(), 1))
+        : days ? toDate(new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1)) : (props.periodoVentas.primeraFecha || toDate(end));
     until.value = toDate(end);
     applyPeriod();
 }
 
 function selectTab(tab) {
+    const anterior = activeTab.value;
+    if (tab === 'encargados' && anterior !== 'encargados') {
+        periodoGeneralAnterior = { desde: from.value, hasta: until.value, periodo: activePeriod.value };
+        from.value = periodoEncargados.value.desde;
+        until.value = periodoEncargados.value.hasta;
+        activePeriod.value = periodoEncargadosAutomatico ? 'Mes actual' : 'Personalizado';
+    }
     activeTab.value = tab;
     search.value = '';
+    if (anterior === 'encargados' && tab !== 'encargados' && periodoGeneralAnterior) {
+        from.value = periodoGeneralAnterior.desde;
+        until.value = periodoGeneralAnterior.hasta;
+        activePeriod.value = periodoGeneralAnterior.periodo;
+        if (props.periodoVentas.desde !== from.value || props.periodoVentas.hasta !== until.value) navigateWithFilters();
+    }
     if (tab === 'encargados' && zone.value) {
         zone.value = '';
         navigateWithFilters();
@@ -673,6 +701,11 @@ function applyPeriod() {
     }
 
     periodError.value = '';
+    if (activeTab.value === 'encargados') {
+        periodoEncargadosAutomatico = activePeriod.value === 'Mes actual';
+        periodoEncargados.value = { desde: from.value, hasta: until.value };
+        return;
+    }
     navigateWithFilters();
 }
 
@@ -708,7 +741,7 @@ function recalcularVentas() {
             <select v-model="zone" class="bi-zone" aria-label="Elegir zona" :disabled="activeTab === 'encargados'" :title="activeTab === 'encargados' ? 'El filtro de zona se habilitará más adelante' : ''" @change="selectZone"><option value="">{{ activeTab === 'encargados' ? 'Zona — Próximamente' : '— Todas las zonas —' }}</option><option v-for="zona in zonas" :key="zona" :value="zona">{{ zona }}</option></select>
             <select v-model="routeFilter" class="bi-zone" aria-label="Elegir ruta" @change="navigateWithFilters"><option value="">— Todas las rutas —</option><option v-for="ruta in rutas" :key="ruta" :value="ruta">{{ ruta }}</option></select>
         </nav>
-<div v-if="activeTab !== 'entrada'" class="bi-filters"><strong>FILTRAR POR PERÍODO</strong><input v-model="from" type="date" aria-label="Fecha inicial"><input v-model="until" type="date" aria-label="Fecha final"><button class="bi-primary" type="button" @click="activePeriod = 'Personalizado'; applyPeriod()">Aplicar</button><button class="bi-clear" type="button" @click="resetPeriod">✕ Todo</button><div class="bi-periods"><button v-for="period in periods" :key="period" type="button" :class="{ active: activePeriod === period }" @click="selectPeriod(period)">{{ period }}</button></div><button v-if="activeTab === 'encargados'" class="bi-meta-button" type="button" aria-haspopup="dialog" @click="metaEncargadosAbierta = true">Meta</button><button class="bi-recalculate" :class="{ 'bi-recalculate-with-meta': activeTab === 'encargados' }" type="button" :disabled="recalculando" title="Recalcula hasta 31 días cerrados de ventas y premios" @click="recalcularVentas">{{ recalculando ? 'Recalculando…' : '↻ Recalcular datos' }}</button></div>
+<div v-if="activeTab !== 'entrada'" class="bi-filters"><strong>FILTRAR POR PERÍODO</strong><input v-model="from" type="date" aria-label="Fecha inicial"><input v-model="until" type="date" aria-label="Fecha final"><button class="bi-primary" type="button" @click="activePeriod = 'Personalizado'; applyPeriod()">Aplicar</button><button class="bi-clear" type="button" @click="resetPeriod">✕ Todo</button><div class="bi-periods"><button v-for="period in periodosDisponibles" :key="period" type="button" :class="{ active: activePeriod === period }" @click="selectPeriod(period)">{{ period }}</button></div><button v-if="activeTab === 'encargados'" class="bi-meta-button" type="button" aria-haspopup="dialog" @click="metaEncargadosAbierta = true">Meta</button><button class="bi-recalculate" :class="{ 'bi-recalculate-with-meta': activeTab === 'encargados' }" type="button" :disabled="recalculando" title="Recalcula hasta 31 días cerrados de ventas y premios" @click="recalcularVentas">{{ recalculando ? 'Recalculando…' : '↻ Recalcular datos' }}</button></div>
         <main class="bi-main" :aria-busy="filterLoading">
             <div v-if="periodError" class="bi-period-error" role="alert">{{ periodError }}</div>
             <div v-if="recalculoError" class="bi-period-error" role="alert">{{ recalculoError }}</div>
@@ -753,7 +786,7 @@ function recalcularVentas() {
                     </div>
                 </section>
                 <section v-if="activeTab === 'encargados'" class="bi-panel bi-today bi-encargados-terminales" aria-label="Terminales por encargado">
-                    <div class="bi-title"><h2>TERMINALES POR ENCARGADO</h2><span>Día en curso · {{ fechaLecturas }}</span></div>
+                    <div class="bi-title"><h2>TERMINALES POR ENCARGADO</h2><a v-if="incidenciasUrl" :href="incidenciasUrl" class="bi-meta-button">Incidencias y reporte semanal</a><span>Día en curso · {{ fechaLecturas }}</span></div>
                     <p class="bi-caption">Terminales activas de LotoBet asignadas, según empresa y ruta. Ventas de loterías acumuladas de hoy.</p>
                     <div class="bi-encargados-mini-grid">
                         <article v-for="encargado in encargadosHoyFiltrados" :key="encargado.id" class="bi-encargado-mini">
@@ -763,7 +796,7 @@ function recalcularVentas() {
                             <p v-if="encargado.terminalesSinVentas === null" class="bi-caption" role="status">Esperando captura de ventas.</p>
                             <details v-else-if="encargado.terminalesSinVentas.length">
                                 <summary>{{ formatNumber(encargado.terminalesSinVentas.length) }} con ventas en cero</summary>
-                                <ul><li v-for="terminal in encargado.terminalesSinVentas" :key="terminal.terminal"><b>{{ terminal.terminal }}</b> · {{ terminal.nombre }} <span>{{ formatDop(0) }}</span></li></ul>
+                                <ul><li v-for="terminal in encargado.terminalesSinVentas" :key="terminal.terminal"><b>{{ terminal.terminal }}</b> · {{ terminal.nombre }} <span>{{ formatDop(0) }}</span><a v-if="incidenciasUrl" :href="incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? `${incidenciasUrl}?caso=${incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0'][0].id}` : `${incidenciasUrl}?terminal=${encodeURIComponent(terminal.terminal)}&reportar=1`">{{ incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? 'Incidencia reportada' : 'Reportar incidencia' }}</a></li></ul>
                             </details>
                             <p v-else class="bi-caption">{{ encargado.cantidadTerminales ? 'Todas tienen ventas hoy.' : 'Sin terminales asignadas para estos filtros.' }}</p>
                         </article>
@@ -912,7 +945,7 @@ function recalcularVentas() {
             </template>
 
             <template v-else><div class="bi-heading"><h1>Métricas — {{ alcancePanel }}</h1><p>Indicadores comparativos del período seleccionado.</p></div><div class="bi-kpi-grid four"><div v-for="metric in metrics" :key="metric.name" class="bi-panel bi-stat"><span>{{ metric.name.toUpperCase() }}</span><strong :class="metric.color">{{ metric.value }}</strong><small>{{ metric.change }}</small></div></div><section class="bi-panel bi-chart-panel"><div class="bi-title"><h2>EVOLUCIÓN DE INDICADORES</h2></div><span v-if="!filtroActivo" class="bi-demo-label">Gráfico ilustrativo pendiente de datos comparativos</span><div v-if="!filtroActivo" class="bi-bars-chart"><div v-for="(height, index) in sales" :key="index" class="bi-bar-set"><div class="bi-bars"><div class="bi-bar sales" :style="{ height: `${height}%` }"></div><div class="bi-bar prizes" :style="{ height: `${prizes[index]}%` }"></div></div><small>{{ dates[index] }}</small></div></div></section></template>
-            <EncargadosPanel v-if="activeTab === 'encargados'" :revision="revisionEncargados" :meta-abierta="metaEncargadosAbierta" @cerrar-meta="metaEncargadosAbierta = false" :url="encargadosUrl" :guardar-url="encargadosMinimosUrl" :detalle-url="encargadosDetalleUrl" :encargado="encargadoFiltro" :empresa="empresaSeleccionada" :ruta="rutaSeleccionada" :desde="periodoVentas.desde" :hasta="periodoVentas.hasta" />
+            <EncargadosPanel v-if="activeTab === 'encargados'" :revision="revisionEncargados" :meta-abierta="metaEncargadosAbierta" @cerrar-meta="metaEncargadosAbierta = false" :url="encargadosUrl" :guardar-url="encargadosMinimosUrl" :detalle-url="encargadosDetalleUrl" :encargado="encargadoFiltro" :empresa="empresaSeleccionada" :ruta="rutaSeleccionada" :desde="periodoEncargados.desde" :hasta="periodoEncargados.hasta" />
         </main>
         <dialog ref="terminalesSinVentasDialog" class="bi-comparison-modal bi-zero-sales-modal" aria-labelledby="bi-zero-sales-title" aria-describedby="bi-zero-sales-description">
             <div class="bi-comparison-header">

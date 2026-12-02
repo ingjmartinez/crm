@@ -22,6 +22,9 @@
                     </div>
                 </div>
                 <!-- end page title -->
+                @if(auth()->user()?->hasRole('superadmin'))
+                    <a href="{{ route('usuarios.empleados.index') }}" class="btn btn-outline-primary mb-3">Vincular cuentas con empleados</a>
+                @endif
 
                 <div class="row">
                     <div class="col-lg-12">

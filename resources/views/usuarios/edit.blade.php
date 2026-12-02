@@ -23,6 +23,9 @@
                     </div>
                 </div>
                 <!-- end page title -->
+                @if(auth()->user()?->hasRole('superadmin'))
+                    <a href="{{ route('usuarios.empleados.index', ['usuario' => $usuario->id]) }}" class="btn btn-outline-primary mb-3">Vincular este usuario con un empleado de la maestra</a>
+                @endif
 
                 <div class="row">
                     <div class="col-lg-8 mx-auto">

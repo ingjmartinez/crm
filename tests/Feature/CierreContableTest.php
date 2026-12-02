@@ -38,7 +38,7 @@ class CierreContableTest extends TestCase
         Queue::fake();
         Schema::create('agencias', function (Blueprint $table): void {
             $table->id();
-            foreach (['terminal', 'empresa', 'ruta', 'agencia', 'nombre_agencia'] as $campo) {
+            foreach (['terminal', 'empresa', 'ruta', 'agencia', 'nombre_agencia', 'sistema'] as $campo) {
                 $table->string($campo)->nullable();
             }
             $table->integer('estatus')->default(1);
@@ -352,18 +352,31 @@ class CierreContableTest extends TestCase
         foreach (['2026_11_27_121812_create_zona_encargados_tables.php',
             '2026_11_27_145609_create_bi_encargado_precalculos_tables.php',
             '2026_11_27_180431_add_porcentaje_pago_to_bi_encargado_configuraciones.php',
+            '2026_11_27_183202_add_product_distribution_to_bi_encargado_configuraciones.php',
             '2026_10_21_153703_create_bi_horarios_table.php'] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
         $agencia = \App\Models\Agencia::query()->where('empresa', 'Grupo Joselito')->firstOrFail();
         $encargado = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
         $encargado->agencias()->attach($agencia);
-        \App\Models\BiEncargadoConfiguracion::factory()->create(['id' => 1, 'porcentaje_pago' => 60]);
-        \App\Models\BiEncargadoDia::factory()->create(['fecha' => '2026-11-30', 'ventas' => ['12' => ['tradicional' => 200]],
+        $inactiva = \App\Models\Agencia::query()->create(['terminal' => '0099', 'empresa' => 'Grupo Joselito', 'estatus' => 0]);
+        $encargado->agencias()->attach($inactiva);
+        DB::table('centros_de_costo')->insert(['company_id' => '168', 'id_centro_costo' => 999, 'descripcion' => 'Inactiva', 'id_viejo' => '99']);
+        DB::table('entradas_diario')->insert(['company_id' => '168', 'fecha' => '2026-11-15', 'id_centro_costo' => 999,
+            'cuenta' => '7001', 'debito' => 9000, 'credito' => 0]);
+        \App\Models\BiEncargadoConfiguracion::factory()->create(['id' => 1, 'porcentaje_pago' => 60,
+            'porcentaje_tradicional' => 80, 'porcentaje_no_tradicional' => 20]);
+        \App\Models\BiEncargadoDia::factory()->create(['fecha' => '2026-11-30', 'ventas' => ['12' => ['tradicional' => 160, 'no_tradicional' => 40]],
             'horarios' => [], 'con_ventas' => true, 'version_horarios' => app(\App\Services\Bi\PrecalculoEncargados::class)->versionHorarios()]);
         $this->actingAs($this->actor());
         $cierre = $this->preparar();
         $this->publicar($cierre);
+        $this->assertSame(1, $cierre->terminales);
+        DB::table('rentabilidad_agencia_r20')->update(['monto' => 5000]);
+        DB::table('entradas_diario')->update(['debito' => 999999]);
+        $this->getJson(route('bi.encargados', ['desde' => '2026-11-30', 'hasta' => '2026-11-30']))
+            ->assertOk()->assertJsonCount(1, 'encargados.0.terminales')->assertJsonPath('baseGastos.cierres.0.id', $cierre->id)
+            ->assertJsonPath('encargados.0.rentabilidad.metaDiaria', 125);
         foreach ([route('bi.encargados'), route('bi.encargados.detalle')] as $url) {
             $datos = $this->getJson($url.'?'.http_build_query(['desde' => '2026-11-30', 'hasta' => '2026-11-30',
                 'encargado_id' => $encargado->id, 'agencia_id' => $agencia->id]))->assertOk()->assertJsonPath('estado', 'listo')
@@ -372,6 +385,45 @@ class CierreContableTest extends TestCase
             $this->assertEquals(1500, $meta['gastosFijos']);
             $this->assertEquals(125, $meta['metaDiaria']);
             $this->assertEquals(200, $meta['venta']);
+            $this->assertEquals(100, $meta['productos']['tradicional']['metaDiaria']);
+            $this->assertEquals(25, $meta['productos']['no_tradicional']['metaDiaria']);
+            $this->assertSame(1, $meta['diasCumplidos']);
         }
+        $this->getJson(route('bi.encargados.dia', ['parte' => 'meta', 'encargado_id' => $encargado->id]))
+            ->assertOk()->assertJsonPath('baseGastos.mes', '2026-11')->assertJsonPath('baseGastos.cierres.0.id', $cierre->id)
+            ->assertJsonPath('metaDiaria', 120.97);
+        Schema::create('bi_venta_horas', function (Blueprint $table): void {
+            $table->id();
+            $table->date('fecha');
+            $table->unsignedTinyInteger('hora');
+            $table->json('productos_terminales');
+            $table->dateTime('capturado_en');
+        });
+        Schema::create('catalogo_juegos', function (Blueprint $table): void {
+            $table->id();
+            $table->string('producto_id');
+            $table->string('tipo');
+        });
+        DB::table('catalogo_juegos')->insert([['producto_id' => '1', 'tipo' => 'Tradicional'], ['producto_id' => '2', 'tipo' => 'No tradicional']]);
+        DB::table('bi_venta_horas')->insert(['fecha' => '2026-12-01', 'hora' => 9,
+            'productos_terminales' => json_encode(['12' => ['1' => 160, '2' => 40]]), 'capturado_en' => '2026-12-01 09:00:00']);
+        foreach ([route('bi.encargados'), route('bi.encargados.detalle')] as $url) {
+            $datos = $this->getJson($url.'?'.http_build_query(['desde' => '2026-11-30', 'hasta' => '2026-12-01',
+                'encargado_id' => $encargado->id, 'agencia_id' => $agencia->id, 'incluir_hoy' => 1]))
+                ->assertOk()->assertJsonPath('baseGastos.cierres.0.id', $cierre->id)->json();
+            $meta = $datos['rentabilidad'] ?? $datos['encargados'][0]['terminales'][0]['rentabilidad'];
+            $this->assertEquals(1500, $meta['gastosFijos']);
+            $this->assertEquals(400, $meta['venta']);
+            $this->assertSame(1, $meta['diasCumplidos']);
+            $this->assertSame(1, $meta['diasParciales']);
+            $this->assertSame(0, $meta['diasIncumplidos']);
+            if (isset($datos['rentabilidad'])) {
+                $this->assertEquals(200, $meta['dias'][1]['venta']);
+                $this->assertTrue($meta['dias'][1]['parcial']);
+                $this->assertNull($meta['dias'][1]['cumple']);
+            }
+        }
+        $this->getJson(route('bi.encargados.detalle', ['agencia_id' => $inactiva->id, 'encargado_id' => $encargado->id,
+            'desde' => '2026-11-30', 'hasta' => '2026-11-30']))->assertNotFound();
     }
 }

@@ -24,6 +24,7 @@ class ConsultarEncargadosRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'incluir_hoy' => ['sometimes', 'boolean'],
             'desde' => ['required', 'date_format:Y-m-d'],
             'hasta' => ['required', 'date_format:Y-m-d', 'after_or_equal:desde', 'before_or_equal:today'],
             'empresa' => ['nullable', 'string', 'max:100'],
@@ -40,6 +41,7 @@ class ConsultarEncargadosRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'incluir_hoy.boolean' => 'Indique si desea incluir las ventas del día en curso.',
             'desde.required' => 'Seleccione la fecha inicial.',
             'hasta.required' => 'Seleccione la fecha final.',
             'hasta.after_or_equal' => 'La fecha final debe ser igual o posterior a la inicial.',

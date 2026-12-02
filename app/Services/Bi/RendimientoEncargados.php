@@ -32,7 +32,7 @@ class RendimientoEncargados
     public function consultar(array $filtros, ?iterable $precalculados = null): array
     {
         $desde = CarbonImmutable::parse($filtros['desde']);
-        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(CarbonImmutable::yesterday());
+        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(! empty($filtros['incluir_hoy']) ? CarbonImmutable::today() : CarbonImmutable::yesterday());
         $alcance = fn (Builder $query) => $query
             ->where('estatus', 1)
             ->whereNotNull('terminal')->where('terminal', '<>', '')
@@ -51,6 +51,7 @@ class RendimientoEncargados
         $diasEsperados = $hasta->greaterThanOrEqualTo($desde) ? (int) $desde->diffInDays($hasta) + 1 : 0;
         $respuesta = ['desde' => $desde->toDateString(), 'hasta' => $diasEsperados ? $hasta->toDateString() : null,
             'diasEsperados' => $diasEsperados, 'diasConDatos' => 0, 'minimos' => $minimos, 'encargados' => []];
+        $diasParciales = 0;
         if ($terminales === [] || $diasEsperados === 0) {
             return $respuesta;
         }
@@ -98,7 +99,9 @@ class RendimientoEncargados
             foreach ($precalculados as $precalculado) {
                 $fecha = $precalculado->fecha->toDateString();
                 $conVentas = $precalculado->con_ventas;
-                if ($conVentas) {
+                $parcial = (bool) $precalculado->parcial;
+                $diasParciales += $parcial ? 1 : 0;
+                if ($conVentas && ! $parcial) {
                     $diasConDatos[] = $fecha;
                 }
                 $ventasDia = $precalculado->ventas;
@@ -109,7 +112,7 @@ class RendimientoEncargados
                         foreach ($propietarios[$terminal] as $encargadoId => $propietario) {
                             $ventasDiariasPreparadas[$encargadoId][$categoria][$fecha] = ($ventasDiariasPreparadas[$encargadoId][$categoria][$fecha] ?? 0) + $monto;
                         }
-                        if ($conVentas && $minimos[$categoria] !== null) {
+                        if ($conVentas && ! $parcial && $minimos[$categoria] !== null) {
                             $estadisticasPreparadas[$terminal][$categoria]['cumplen'] = ($estadisticasPreparadas[$terminal][$categoria]['cumplen'] ?? 0) + ($monto >= $minimos[$categoria] ? 1 : 0);
                             $estadisticasPreparadas[$terminal][$categoria]['brecha'] = ($estadisticasPreparadas[$terminal][$categoria]['brecha'] ?? 0) + max(0, $minimos[$categoria] - $monto);
                         }
@@ -126,6 +129,8 @@ class RendimientoEncargados
             }
             $respuesta['diasConDatos'] = count($diasConDatos);
         }
+        $respuesta['diasParciales'] = $diasParciales;
+        $respuesta['diasSinDatos'] = max(0, $diasEsperados - count($diasConDatos) - $diasParciales);
 
         foreach ($encargados as $encargado) {
             $detalle = [];
@@ -155,7 +160,7 @@ class RendimientoEncargados
                 foreach (self::CATEGORIAS as $categoria) {
                     $minimosTerminal[$categoria] = $precalculados === null
                         ? $this->evaluarMeta($minimos[$categoria], $ventasDiariasTerminal[$categoria], $diasEsperados, $diasConDatos)
-                        : $this->resumirMeta($minimos[$categoria], $ventaTerminal[$categoria], $minimos[$categoria] === null ? null : ($estadisticasPreparadas[$terminal][$categoria]['cumplen'] ?? 0), $diasEsperados, count($diasConDatos));
+                        : $this->resumirMeta($minimos[$categoria], $ventaTerminal[$categoria], $minimos[$categoria] === null ? null : ($estadisticasPreparadas[$terminal][$categoria]['cumplen'] ?? 0), $diasEsperados, count($diasConDatos), $diasParciales);
                     $agenciasIncumplidas[$categoria] += ($minimosTerminal[$categoria]['diasIncumplidos'] ?? 0) > 0 ? 1 : 0;
                     $totales[$categoria] += $ventaTerminal[$categoria];
                     foreach ($precalculados === null ? $diasConDatos : [] as $dia) {
@@ -182,7 +187,7 @@ class RendimientoEncargados
             $indicadoresMinimos = [];
             foreach (self::CATEGORIAS as $categoria) {
                 $metaDiaria = $minimos[$categoria] === null ? null : $minimos[$categoria] * $terminalesEncargado->count();
-                $indicadoresMinimos[$categoria] = [...$this->evaluarMeta($metaDiaria, $ventasDiariasEncargado[$categoria], $diasEsperados, $diasConDatos),
+                $indicadoresMinimos[$categoria] = [...$this->evaluarMeta($metaDiaria, $ventasDiariasEncargado[$categoria], $diasEsperados, $diasConDatos, $diasParciales),
                     'minimo' => $minimos[$categoria],
                     'agenciasIncumplidas' => $minimos[$categoria] === null ? null : $agenciasIncumplidas[$categoria],
                     'evaluados' => $minimos[$categoria] === null ? 0 : $evaluados,
@@ -205,16 +210,16 @@ class RendimientoEncargados
      * @param  array<int, string>  $diasConDatos
      * @return array<string, float|int|null>
      */
-    private function evaluarMeta(?float $metaDiaria, array $ventasDiarias, int $diasPeriodo, array $diasConDatos): array
+    private function evaluarMeta(?float $metaDiaria, array $ventasDiarias, int $diasPeriodo, array $diasConDatos, int $diasParciales = 0): array
     {
         $diasCumplidos = $metaDiaria === null ? null : count(array_filter($diasConDatos,
             fn (string $dia): bool => ($ventasDiarias[$dia] ?? 0) >= $metaDiaria));
 
-        return $this->resumirMeta($metaDiaria, array_sum($ventasDiarias), $diasCumplidos, $diasPeriodo, count($diasConDatos));
+        return $this->resumirMeta($metaDiaria, array_sum($ventasDiarias), $diasCumplidos, $diasPeriodo, count($diasConDatos), $diasParciales);
     }
 
     /** @return array<string, float|int|null> */
-    private function resumirMeta(?float $metaDiaria, float $venta, ?int $diasCumplidos, int $diasPeriodo, int $diasConDatos): array
+    private function resumirMeta(?float $metaDiaria, float $venta, ?int $diasCumplidos, int $diasPeriodo, int $diasConDatos, int $diasParciales = 0): array
     {
         $metaPeriodo = $metaDiaria === null ? null : round($metaDiaria * $diasPeriodo, 2);
 
@@ -223,7 +228,8 @@ class RendimientoEncargados
             'metaPeriodo' => $metaPeriodo,
             'diasCumplidos' => $diasCumplidos,
             'diasIncumplidos' => $diasCumplidos === null ? null : $diasConDatos - $diasCumplidos,
-            'diasSinDatos' => $diasPeriodo - $diasConDatos,
+            'diasSinDatos' => max(0, $diasPeriodo - $diasConDatos - $diasParciales),
+            'diasParciales' => $diasParciales,
             'faltante' => $metaPeriodo === null ? null : round(max(0, $metaPeriodo - $venta), 2),
             'avanceMeta' => $metaPeriodo !== null && $metaPeriodo > 0 ? round($venta / $metaPeriodo * 100, 1) : null,
         ];

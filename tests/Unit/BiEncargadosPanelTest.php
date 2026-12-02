@@ -7,6 +7,47 @@ use Symfony\Component\Process\Process;
 
 class BiEncargadosPanelTest extends TestCase
 {
+    public function test_live_table_refresh_preserves_data_and_detail_and_does_not_cancel_running_requests(): void
+    {
+        $script = <<<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {computed,ref,reactive,watch,nextTick,effectScope} from 'vue';
+const source=readFileSync(process.argv[1],'utf8').match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*;$/gm,'');
+const props=reactive({url:'/reporte',desde:'2026-12-01',hasta:'2026-12-02',encargado:'1',empresa:'A',ruta:'R1',revision:0});
+const pending=[];let refresh,cleanup;
+globalThis.window={setTimeout(callback){refresh=callback;return 1;}};
+const fetch=(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}));
+const scope=effectScope();
+const panel=scope.run(()=>new Function('computed','ref','watch','onUnmounted','defineProps','fetch',source+'\nreturn {resultado,error,cargando,detalleSeleccionado,soloIncumplidas,cargar};')(computed,ref,watch,callback=>{cleanup=callback;},()=>props,fetch));
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(new URL(pending[0].url,'http://localhost').searchParams.get('incluir_hoy'),'1');
+const result={estado:'listo',parcial:true,encargados:[]};
+pending[0].resolve({ok:true,json:async()=>result});await flush();
+assert.equal(panel.soloIncumplidas.value,false);
+panel.detalleSeleccionado.value={id:1};
+refresh();
+assert.deepEqual(panel.resultado.value,result);
+assert.equal(panel.detalleSeleccionado.value.id,1);
+await panel.cargar({silenciosa:true});
+assert.equal(pending.length,2);
+assert.equal(pending[1].options.signal.aborted,false);
+pending[1].resolve({ok:false,json:async()=>({})});await flush();
+assert.deepEqual(panel.resultado.value,result);assert.equal(panel.error.value,'');
+refresh();props.encargado='2';await nextTick();
+assert.equal(pending[2].options.signal.aborted,true);
+assert.equal(panel.resultado.value,null);assert.equal(panel.detalleSeleccionado.value,null);
+pending[2].resolve({ok:true,json:async()=>result});await flush();
+assert.equal(panel.resultado.value,null);
+cleanup();scope.stop();
+assert.equal(pending[3].options.signal.aborted,true);
+JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script,
+            dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/EncargadosPanel.vue']);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
     public function test_sales_remain_visible_while_the_goal_loads_and_old_goals_cannot_cross_filters(): void
     {
         $script = <<<'JS'
@@ -230,17 +271,26 @@ const activeTab = { value: 'metricas' };
 const search = { value: 'Ana' };
 const zone = { value: 'Norte' };
 let requests = 0;
-const selectTab = new Function('activeTab', 'search', 'zone', 'navigateWithFilters', handler + 'return selectTab;')(
-    activeTab, search, zone, () => { requests++; },
+const from = {value:'2026-11-20'}, until = {value:'2026-11-24'}, activePeriod = {value:'5 días'};
+const props = {periodoVentas:{desde:from.value,hasta:until.value},fechaLecturas:'2026-12-02'};
+const defaults = source.slice(source.indexOf('const periodoEncargados ='),source.indexOf('const periodError ='));
+const selectTab = new Function('activeTab', 'search', 'zone', 'navigateWithFilters','from','until','activePeriod','props','ref','watch', defaults + handler + 'return selectTab;')(
+    activeTab, search, zone, () => { requests++; },from,until,activePeriod,props,value=>({value}),()=>{},
 );
 selectTab('encargados');
 assert.equal(activeTab.value, 'encargados');
+assert.equal(from.value,'2026-12-01');
+assert.equal(until.value,'2026-12-02');
+assert.equal(activePeriod.value,'Mes actual');
 assert.equal(zone.value, '');
 assert.equal(requests, 1);
 selectTab('encargados');
 assert.equal(requests, 1);
 zone.value = 'Sur';
 selectTab('dashboard');
+assert.equal(from.value,'2026-11-20');
+assert.equal(until.value,'2026-11-24');
+assert.equal(activePeriod.value,'5 días');
 assert.equal(zone.value, 'Sur');
 assert.equal(requests, 1);
 JS;

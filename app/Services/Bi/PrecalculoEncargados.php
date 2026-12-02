@@ -12,6 +12,7 @@ use App\Models\VtUsuarioBet;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\LazyCollection;
 
 class PrecalculoEncargados
 {
@@ -75,18 +76,21 @@ class PrecalculoEncargados
                 ->when($filtros['encargado_id'] ?? null, fn (Builder $query, int|string $id) => $query->whereKey($id)))
             ->findOrFail($filtros['agencia_id']);
         $desde = CarbonImmutable::parse($filtros['desde']);
-        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(CarbonImmutable::yesterday());
-        $consulta = BiEncargadoDia::query()->whereBetween('fecha', [$desde->toDateString(), $hasta->toDateString()]);
+        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(! empty($filtros['incluir_hoy']) ? CarbonImmutable::today() : CarbonImmutable::yesterday());
+        $cerradoHasta = $hasta->min(CarbonImmutable::yesterday());
+        $consulta = BiEncargadoDia::query()->whereBetween('fecha', [$desde->toDateString(), $cerradoHasta->toDateString()]);
         $metadatos = (clone $consulta)->get(['id', 'version_horarios']);
         $esperados = $desde->lessThanOrEqualTo($hasta) ? (int) $desde->diffInDays($hasta) + 1 : 0;
+        $cerradosEsperados = $desde->lessThanOrEqualTo($cerradoHasta) ? (int) $desde->diffInDays($cerradoHasta) + 1 : 0;
         $version = $this->versionHorarios();
-        if ($metadatos->count() !== $esperados || $metadatos->contains(fn (BiEncargadoDia $dia): bool => $dia->version_horarios !== $version)) {
-            return $this->periodoPendiente($desde, $hasta);
+        if ($metadatos->count() !== $cerradosEsperados || $metadatos->contains(fn (BiEncargadoDia $dia): bool => $dia->version_horarios !== $version)) {
+            return $this->periodoPendiente($desde, $cerradoHasta);
         }
+        $hoy = $hasta->isToday() && $desde->lessThanOrEqualTo($hasta) ? app(LecturaEncargadosHoy::class)->consultar() : null;
         $terminal = ltrim(trim((string) $agencia->terminal), '0') ?: '0';
         $porFecha = [];
-        foreach ((clone $consulta)->orderBy('fecha')->lazy(10) as $dia) {
-            $porFecha[$dia->fecha->toDateString()] = ['con_datos' => $dia->con_ventas, 'ventas' => $dia->ventas[$terminal] ?? []];
+        foreach ($this->lecturasPeriodo($consulta, $hoy) as $dia) {
+            $porFecha[$dia->fecha->toDateString()] = ['con_datos' => $dia->con_ventas, 'ventas' => $dia->ventas[$terminal] ?? [], 'parcial' => (bool) $dia->parcial];
         }
         $minimos = BiEncargadoConfiguracion::minimosCompartidos();
         $pago = BiEncargadoConfiguracion::query()->find(1)?->porcentaje_pago;
@@ -100,14 +104,14 @@ class PrecalculoEncargados
                 $dato = $porFecha[$fecha->toDateString()];
                 $venta = $dato['con_datos'] ? (float) ($dato['ventas'][$key] ?? 0) : null;
                 $dias[] = ['fecha' => $fecha->toDateString(), 'etiqueta' => $fecha->locale('es')->translatedFormat('D d'),
-                    'venta' => $venta, 'cumple' => $venta === null || $minimo === null ? null : $venta >= $minimo,
-                    'con_datos' => $dato['con_datos']];
+                    'venta' => $venta, 'cumple' => $dato['parcial'] || $venta === null || $minimo === null ? null : $venta >= $minimo,
+                    'con_datos' => $dato['con_datos'], 'parcial' => $dato['parcial']];
             }
             $productos[] = ['key' => $key, 'nombre' => $nombre, 'meta_diaria' => $minimo, 'dias' => $dias,
                 'ventas' => array_column($dias, 'venta'), 'total_ventas' => array_sum(array_column($dias, 'venta')),
                 'dias_cumplidos' => count(array_filter($dias, fn (array $dia): bool => $dia['cumple'] === true)),
                 'dias_no_cumplidos' => count(array_filter($dias, fn (array $dia): bool => $dia['cumple'] === false)),
-                'dias_sin_datos' => count(array_filter($dias, fn (array $dia): bool => ! $dia['con_datos']))];
+                'dias_sin_datos' => count(array_filter($dias, fn (array $dia): bool => ! $dia['con_datos'] && ! $dia['parcial']))];
         }
 
         $finanzas = [];
@@ -117,7 +121,7 @@ class PrecalculoEncargados
             $evaluacion = app(MetasRentabilidadEncargados::class)->aplicar(['diasEsperados' => $esperados,
                 'encargados' => [['id' => 0, 'total' => $venta, 'ventas' => $ventasProductos,
                     'terminales' => [['id' => $agencia->id, 'empresa' => $agencia->empresa, 'terminal' => (string) $agencia->terminal, 'total' => $venta, 'ventas' => $ventasProductos]]]]],
-                (clone $consulta)->orderBy('fecha')->lazy(10), $desde, $hasta, $pago, true, $distribucion);
+                $this->lecturasPeriodo($consulta, $hoy), $desde, $hasta, $pago, true, $distribucion);
             $finanzas = ['rentabilidad' => $evaluacion['encargados'][0]['terminales'][0]['rentabilidad'],
                 'porcentajePago' => $pago, 'formula' => $evaluacion['formula'], 'distribucion' => $distribucion, 'baseGastos' => $evaluacion['baseGastos']];
             if ($distribucion !== null) {
@@ -137,7 +141,8 @@ class PrecalculoEncargados
 
         return [...$finanzas, 'estado' => 'listo', 'agencia' => ['id' => $agencia->id, 'terminal' => $agencia->terminal,
             'nombre' => $agencia->nombre_agencia ?: $agencia->agencia, 'empresa' => $agencia->empresa, 'ruta' => $agencia->ruta],
-            'periodo' => ['inicio' => $desde->toDateString(), 'fin' => $esperados ? $hasta->toDateString() : null],
+            'periodo' => ['inicio' => $desde->toDateString(), 'fin' => $esperados ? $hasta->toDateString() : null,
+                'parcial' => $hoy !== null, 'lecturaHoyEn' => $hoy?->con_ventas ? $hoy->calculado_en->toDateTimeString() : null],
             'productos' => $productos, 'graficoUrl' => asset('libs/apexcharts/apexcharts.min.js')];
     }
 
@@ -166,28 +171,37 @@ class PrecalculoEncargados
     public function reporte(array $filtros, RendimientoEncargados $rendimiento): array
     {
         $desde = CarbonImmutable::parse($filtros['desde']);
-        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(CarbonImmutable::yesterday());
+        $hasta = CarbonImmutable::parse($filtros['hasta'])->min(! empty($filtros['incluir_hoy']) ? CarbonImmutable::today() : CarbonImmutable::yesterday());
+        $cerradoHasta = $hasta->min(CarbonImmutable::yesterday());
         $minimos = BiEncargadoConfiguracion::minimosCompartidos();
         $pago = BiEncargadoConfiguracion::query()->find(1)?->porcentaje_pago;
         $distribucion = BiEncargadoConfiguracion::distribucionCompartida();
         foreach ($minimos as $categoria => $minimo) {
             $filtros['minimo_'.$categoria] = $minimo;
         }
-        $consultaDias = BiEncargadoDia::query()->whereBetween('fecha', [$desde->toDateString(), $hasta->toDateString()]);
+        $consultaDias = BiEncargadoDia::query()->whereBetween('fecha', [$desde->toDateString(), $cerradoHasta->toDateString()]);
         $dias = (clone $consultaDias)->get(['id', 'fecha', 'version_horarios', 'calculado_en']);
-        $esperados = $desde->lessThanOrEqualTo($hasta) ? (int) $desde->diffInDays($hasta) + 1 : 0;
+        $esperados = $desde->lessThanOrEqualTo($cerradoHasta) ? (int) $desde->diffInDays($cerradoHasta) + 1 : 0;
         $version = $this->versionHorarios();
         if ($dias->count() !== $esperados || $dias->contains(fn (BiEncargadoDia $dia): bool => $dia->version_horarios !== $version)) {
-            return [...$this->periodoPendiente($desde, $hasta), 'minimos' => $minimos, 'porcentajePago' => $pago, 'distribucion' => $distribucion];
+            return [...$this->periodoPendiente($desde, $cerradoHasta), 'minimos' => $minimos, 'porcentajePago' => $pago, 'distribucion' => $distribucion];
         }
 
-        $reporte = $rendimiento->consultar($filtros, (clone $consultaDias)->orderBy('fecha')->lazy(10));
+        $hoy = $hasta->isToday() && $desde->lessThanOrEqualTo($hasta) ? app(LecturaEncargadosHoy::class)->consultar() : null;
+        $reporte = $rendimiento->consultar($filtros, $this->lecturasPeriodo($consultaDias, $hoy));
         if ($pago !== null) {
-            $reporte = app(MetasRentabilidadEncargados::class)->aplicar($reporte, (clone $consultaDias)->orderBy('fecha')->lazy(10), $desde, $hasta, $pago, false, $distribucion);
+            $reporte = app(MetasRentabilidadEncargados::class)->aplicar($reporte, $this->lecturasPeriodo($consultaDias, $hoy), $desde, $hasta, $pago, false, $distribucion);
         }
 
-        return [...$reporte, 'porcentajePago' => $pago, 'estado' => 'listo',
+        return [...$reporte, 'porcentajePago' => $pago, 'estado' => 'listo', 'parcial' => $hoy !== null,
+            'lecturaHoyEn' => $hoy?->con_ventas ? $hoy->calculado_en->toDateTimeString() : null,
             'calculadoEn' => $dias->max('calculado_en')?->toDateTimeString()];
+    }
+
+    /** @return LazyCollection<int, BiEncargadoDia> */
+    private function lecturasPeriodo(Builder $consulta, ?BiEncargadoDia $hoy): LazyCollection
+    {
+        return (clone $consulta)->orderBy('fecha')->lazy(10)->concat($hoy === null ? [] : [$hoy]);
     }
 
     /** @return array{estado: string, mensaje: string} */

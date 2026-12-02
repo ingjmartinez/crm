@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps({ resultado: { type: Object, required: true } });
 const buscar = ref('');
 const buscarAgencia = ref('');
-const soloIncumplidas = ref(true);
+const soloIncumplidas = ref(!props.resultado.parcial);
 const pagina = ref(1);
 const moneda = (valor) => valor == null ? 'Sin base de gastos' : new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(valor);
 const porcentaje = (valor) => valor == null ? 'Sin evaluar' : `${valor.toFixed(1)}%`;
@@ -16,7 +16,8 @@ const agencias = computed(() => encargados.value.flatMap(encargado => encargado.
 const paginas = computed(() => Math.max(1, Math.ceil(agencias.value.length / 30)));
 const visibles = computed(() => agencias.value.slice((pagina.value - 1) * 30, pagina.value * 30));
 const sinGastos = computed(() => props.resultado.encargados.reduce((suma, encargado) => suma + encargado.rentabilidad.agenciasSinGastos, 0));
-watch(agencias, () => { pagina.value = 1; });
+watch(agencias, () => { pagina.value = Math.min(pagina.value, paginas.value); });
+watch([buscar, buscarAgencia, soloIncumplidas], () => { pagina.value = 1; });
 </script>
 
 <template>

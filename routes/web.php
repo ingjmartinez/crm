@@ -145,6 +145,23 @@ Route::middleware(['auth', 'force.password.change', 'role:superadmin', \App\Http
         Route::post('/{cierre}/publicar', [\App\Http\Controllers\Contabilidad\CierreContableController::class, 'publicar'])->name('publicar');
     });
 
+Route::middleware(['auth', 'force.password.change', 'role:superadmin', \App\Http\Middleware\HandleV2InertiaRequests::class])
+    ->prefix('usuarios/vincular-empleado')->name('usuarios.empleados.')->group(function (): void {
+        Route::get('/', [\App\Http\Controllers\UsuarioEmpleadoController::class, 'index'])->name('index');
+        Route::get('/buscar', [\App\Http\Controllers\UsuarioEmpleadoController::class, 'buscar'])->name('buscar');
+        Route::post('/', [\App\Http\Controllers\UsuarioEmpleadoController::class, 'store'])->name('store');
+        Route::delete('/', [\App\Http\Controllers\UsuarioEmpleadoController::class, 'destroy'])->name('destroy');
+    });
+
+Route::middleware(['auth', 'force.password.change', 'can:bi.incidencias.view', \App\Http\Middleware\HandleV2InertiaRequests::class])
+    ->prefix('bi/incidencias')->name('bi.incidencias.')->group(function (): void {
+        Route::get('/', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'index'])->name('index');
+        Route::post('/', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'store'])->name('store');
+        Route::post('/vincular', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'vincular'])->name('vincular');
+        Route::patch('/{incidencia}', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'update'])->name('update');
+        Route::get('/{incidencia}/evidencia', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'evidencia'])->name('evidencia');
+    });
+
 Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureViewPermission::class])->group(function () {
     Route::get('/bi', [BiDashboardController::class, 'index'])
         ->middleware(\App\Http\Middleware\HandleBiInertiaRequests::class)

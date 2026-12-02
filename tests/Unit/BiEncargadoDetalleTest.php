@@ -18,6 +18,7 @@ let request;
 let chartOptions;
 let destroyed = false;
 let unmount;
+let bloquear = false;
 class Chart {
     constructor(element, options) { chartOptions = options; }
     async render() {}
@@ -34,9 +35,9 @@ const data = { estado: 'listo', periodo: { inicio: '2026-09-01', fin: '2026-10-0
 const props = { url: '/bi/encargados/detalle', agencia: { id: 7, terminal: '0012', encargadoId: 4, productoKey: '' },
     desde: '2026-09-01', hasta: '2026-10-02', empresa: 'A', ruta: 'R1' };
 const component = new Function('ref', 'computed', 'watch', 'onMounted', 'onUnmounted', 'defineProps', 'defineEmits', 'fetch', 'cargarApexCharts', source +
-    '\nreturn { consultar, dibujarGrafico, productos, productoSeleccionado, diasTabla, grafico, modal, cerrar, estado, claseDia };')(
+    '\nreturn { consultar, dibujarGrafico, productos, productoSeleccionado, diasTabla, grafico, modal, cerrar, estado, claseDia, mes };')(
     ref, computed, () => {}, () => {}, callback => { unmount = callback; }, () => props, () => () => {},
-    async (url, options) => { request = { url, options }; return { ok: true, json: async () => data }; },
+    async (url, options) => { request = { url, options }; if (bloquear) return new Promise(()=>{}); return { ok: true, json: async () => data }; },
     async () => Chart,
 );
 await component.consultar();
@@ -45,6 +46,7 @@ assert.equal(url.searchParams.get('agencia_id'), '7');
 assert.equal(url.searchParams.get('encargado_id'), '4');
 assert.equal(url.searchParams.get('empresa'), 'A');
 assert.equal(url.searchParams.get('ruta'), 'R1');
+assert.equal(url.searchParams.get('incluir_hoy'), '1');
 assert.equal(url.searchParams.has('minimo_tradicional'), false);
 assert.equal(component.productos.value[0].cumplidos, 1);
 assert.equal(component.productos.value[0].incumplidos, 1);
@@ -71,10 +73,21 @@ assert.equal(chartOptions.colors[0], '#299cdb');
 component.productoSeleccionado.value = '';
 await component.dibujarGrafico();
 assert.equal(chartOptions.series.length, 2);
+component.mes.value = '2026-10';
+dias.push({fecha:'2026-10-03',etiqueta:'sab 03',venta:500,cumple:null,con_datos:true,parcial:true});
+await component.consultar({silenciosa:true});
+assert.equal(component.mes.value,'2026-10');
+assert.equal(component.productos.value[0].total,8500);
+assert.equal(component.productos.value[0].cumplidos,1);
+assert.equal(component.productos.value[0].incumplidos,0);
+assert.equal(component.productos.value[0].sinMeta,0);
+assert.equal(component.estado(dias[3]),'En curso');
 let closed = false;
 component.modal.value = { close() { closed = true; } };
 component.cerrar();
 assert.equal(closed, true);
+bloquear = true;
+component.consultar({silenciosa:true});
 unmount();
 assert.equal(request.options.signal.aborted, true);
 assert.equal(destroyed, true);

@@ -11,6 +11,7 @@ Artisan::command('inspire', function () {
 Schedule::command('auto-proceso:run-due')->everyMinute();
 Schedule::command('chatbot:close-inactive-sessions')->everyMinute();
 Schedule::command('bi:capturar-ventas-hora')->everyFiveMinutes()->between('06:00', '22:04')->withoutOverlapping(10)->appendOutputTo(storage_path('logs/bi-captura.log'));
+Schedule::command('bi:capturar-seguimiento-encargados')->everyFiveMinutes()->between('06:05', '22:10')->timezone('America/Santo_Domingo')->environments('production')->withoutOverlapping(5)->runInBackground()->appendOutputTo(storage_path('logs/bi-seguimiento.log'));
 Schedule::command('bi:resumir-ventas-dia')->dailyAt('05:00')->withoutOverlapping(180);
 Schedule::command('bi:resumir-ventas-dia')->dailyAt('06:30')->withoutOverlapping(180);
 Schedule::command('bi:resumir-ventas-dia')->dailyAt('12:30')->withoutOverlapping(180);

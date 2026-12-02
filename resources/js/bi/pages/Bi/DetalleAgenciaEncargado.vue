@@ -21,6 +21,7 @@ const mes = ref('');
 const productoSeleccionado = ref(props.agencia.productoKey || '');
 let controlador;
 let reintento;
+let refresco;
 let chart;
 let revisionGrafico = 0;
 const colores = ['#405189', '#299cdb', '#0ab39c'];
@@ -36,26 +37,28 @@ const productos = computed(() => (datos.value?.productos ?? []).filter((producto
         total: dias.reduce((total, dia) => total + (dia.venta ?? 0), 0),
         cumplidos: dias.filter((dia) => dia.cumple === true).length,
         incumplidos: dias.filter((dia) => dia.cumple === false).length,
-        sinDatos: dias.filter((dia) => !dia.con_datos).length,
-        sinMeta: dias.filter((dia) => dia.con_datos && dia.cumple === null).length };
+        sinDatos: dias.filter((dia) => !dia.con_datos && !dia.parcial).length,
+        sinMeta: dias.filter((dia) => dia.con_datos && !dia.parcial && dia.cumple === null).length };
 }).filter((producto) => !productoSeleccionado.value || producto.key === productoSeleccionado.value));
 const diasTabla = computed(() => (productos.value[0]?.dias ?? []).map((dia, index) => ({
     fecha: dia.fecha, etiqueta: dia.etiqueta, valores: productos.value.map((producto) => ({ ...producto.dias[index], key: producto.key })),
 })));
-const estado = (dia) => dia.cumple === true ? 'Cumple' : dia.cumple === false ? 'No cumple' : dia.con_datos ? 'Sin meta' : 'Sin datos';
+const estado = (dia) => dia.parcial ? 'En curso' : dia.cumple === true ? 'Cumple' : dia.cumple === false ? 'No cumple' : dia.con_datos ? 'Sin meta' : 'Sin datos';
 const claseDia = (dia) => dia.cumple === true ? 'dia-cumplido' : dia.cumple === false ? 'dia-incumplido' : 'dia-pendiente';
 
 function cerrar() { modal.value?.close(); }
 
-async function consultar() {
+async function consultar({ silenciosa = false } = {}) {
+    if (silenciosa && controlador) return;
     clearTimeout(reintento);
+    clearTimeout(refresco);
     controlador?.abort();
     const actual = new AbortController();
     controlador = actual;
     cargando.value = true;
-    error.value = '';
+    if (!silenciosa) error.value = '';
     try {
-        const params = new URLSearchParams({ agencia_id: props.agencia.id, encargado_id: props.agencia.encargadoId, desde: props.desde, hasta: props.hasta });
+        const params = new URLSearchParams({ agencia_id: props.agencia.id, encargado_id: props.agencia.encargadoId, desde: props.desde, hasta: props.hasta, incluir_hoy: '1' });
         if (props.empresa) params.set('empresa', props.empresa);
         if (props.ruta) params.set('ruta', props.ruta);
         const respuesta = await fetch(`${props.url}?${params}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: actual.signal });
@@ -65,15 +68,22 @@ async function consultar() {
         pendiente.value = contenido.estado === 'preparando';
         if (contenido.estado === 'pendiente_manual') throw new Error(contenido.mensaje);
         if (pendiente.value) {
-            reintento = setTimeout(consultar, 5000);
+            reintento = setTimeout(() => consultar({ silenciosa: true }), 5000);
         } else {
             datos.value = contenido;
-            mes.value = '';
+            if (!silenciosa) mes.value = '';
+            error.value = '';
         }
     } catch (fallo) {
-        if (fallo.name !== 'AbortError' && controlador === actual) error.value = fallo.message;
+        if ((!silenciosa || !datos.value) && fallo.name !== 'AbortError' && controlador === actual) error.value = fallo.message;
     } finally {
-        if (controlador === actual) cargando.value = false;
+        if (controlador === actual) {
+            cargando.value = false;
+            controlador = null;
+            if (!pendiente.value && typeof window !== 'undefined') {
+                refresco = window.setTimeout(() => consultar({ silenciosa: true }), 60000);
+            }
+        }
     }
 }
 
@@ -99,7 +109,7 @@ async function dibujarGrafico() {
 }
 watch([datos, mes, productoSeleccionado], () => dibujarGrafico().catch((fallo) => { error.value = fallo.message; }), { flush: 'post' });
 onMounted(() => { modal.value.showModal(); consultar(); });
-onUnmounted(() => { revisionGrafico++; controlador?.abort(); clearTimeout(reintento); chart?.destroy(); });
+onUnmounted(() => { revisionGrafico++; controlador?.abort(); controlador = null; clearTimeout(reintento); clearTimeout(refresco); chart?.destroy(); });
 </script>
 
 <template>
@@ -110,10 +120,11 @@ onUnmounted(() => { revisionGrafico++; controlador?.abort(); clearTimeout(reinte
         </header>
         <div class="detalle-body">
             <p class="detalle-periodo">{{ datos?.periodo.inicio || desde }} — {{ datos ? (datos.periodo.fin || 'Sin días cerrados') : hasta }} · {{ [empresa, ruta].filter(Boolean).join(' · ') || 'Todas las empresas y rutas' }}</p>
-            <p v-if="cargando" class="bi-notice" role="status">Consultando ventas diarias precalculadas…</p>
+            <p v-if="cargando && !datos" class="bi-notice" role="status">Consultando ventas diarias precalculadas…</p>
             <p v-if="pendiente && !error" class="bi-notice" role="status">Preparando el detalle en segundo plano. Se actualizará automáticamente.</p>
             <p v-if="error" class="bi-period-error" role="alert">{{ error }} <button class="bi-primary" type="button" @click="consultar">Reintentar</button></p>
             <template v-if="datos">
+                <p v-if="datos.periodo.parcial" class="bi-notice" role="status">Hoy está en curso. Su venta incluye la última captura disponible{{ datos.periodo.lecturaHoyEn ? ` (${datos.periodo.lecturaHoyEn})` : ', esperando lectura' }}. El día se evaluará al cerrar.</p>
                 <section v-if="datos.rentabilidad" class="detalle-finanzas">
                     <h3>Gastos fijos y meta · Pago {{ datos.porcentajePago }}%</h3>
                     <p class="bi-caption">{{ datos.formula }}</p>
@@ -122,7 +133,7 @@ onUnmounted(() => { revisionGrafico++; controlador?.abort(); clearTimeout(reinte
                     <p v-if="datos.distribucion" class="bi-caption">Tradicional {{ datos.distribucion.tradicional }}% · No tradicional {{ datos.distribucion.no_tradicional }}%. Cada producto debe cubrir su cuota para cumplir el día.</p>
                     <p>Gastos fijos: <b>{{ moneda(datos.rentabilidad.gastosFijos) }}</b> · Meta diaria: <b>{{ datos.rentabilidad.metaDiaria === null ? 'Sin base de gastos' : moneda(datos.rentabilidad.metaDiaria) }}</b> · Meta del período: <b>{{ datos.rentabilidad.metaPeriodo === null ? 'Sin base de gastos' : moneda(datos.rentabilidad.metaPeriodo) }}</b></p>
                     <p><span class="leyenda-cumple">{{ datos.rentabilidad.diasCumplidos }} días cumplidos</span> · <span class="leyenda-incumple">{{ datos.rentabilidad.diasIncumplidos }} días incumplidos</span> · {{ datos.rentabilidad.diasSinDatos }} sin datos · {{ datos.rentabilidad.diasSinGastos }} sin base de gastos.</p>
-                    <div class="bi-table-scroll"><table><thead><tr><th>Día</th><template v-if="datos.distribucion"><template v-for="producto in opcionesProductos" :key="producto.key"><th>{{ producto.nombre }} · Venta / meta</th><th>Estado</th></template></template><th>Venta total</th><th>Meta diaria total</th><th>Estado del día</th></tr></thead><tbody><tr v-for="dia in datos.rentabilidad.dias" :key="dia.fecha"><td>{{ dia.fecha }}</td><template v-if="datos.distribucion"><template v-for="producto in opcionesProductos" :key="producto.key"><td>{{ dia.productos[producto.key].venta === null ? 'Sin datos' : moneda(dia.productos[producto.key].venta) }} / {{ dia.productos[producto.key].meta === null ? 'Sin base de gastos' : moneda(dia.productos[producto.key].meta) }}</td><td :class="dia.productos[producto.key].cumple === true ? 'leyenda-cumple' : dia.productos[producto.key].cumple === false ? 'leyenda-incumple' : ''">{{ !dia.productos[producto.key].exigible ? 'Sin exigencia' : !dia.con_datos ? 'Sin datos' : dia.productos[producto.key].meta === null ? 'Sin base de gastos' : dia.productos[producto.key].cumple ? 'Cumple' : 'No cumple' }}</td></template></template><td>{{ dia.venta === null ? 'Sin datos' : moneda(dia.venta) }}</td><td>{{ dia.meta === null ? 'Sin base de gastos' : moneda(dia.meta) }}</td><td :class="dia.cumple === true ? 'leyenda-cumple' : dia.cumple === false ? 'leyenda-incumple' : ''">{{ !dia.con_datos ? 'Sin datos' : dia.meta === null ? 'Sin base de gastos' : dia.cumple ? 'Cumple' : 'No cumple' }}</td></tr></tbody></table></div>
+                    <div class="bi-table-scroll"><table><thead><tr><th>Día</th><template v-if="datos.distribucion"><template v-for="producto in opcionesProductos" :key="producto.key"><th>{{ producto.nombre }} · Venta / meta</th><th>Estado</th></template></template><th>Venta total</th><th>Meta diaria total</th><th>Estado del día</th></tr></thead><tbody><tr v-for="dia in datos.rentabilidad.dias" :key="dia.fecha"><td>{{ dia.fecha }}</td><template v-if="datos.distribucion"><template v-for="producto in opcionesProductos" :key="producto.key"><td>{{ dia.productos[producto.key].venta === null ? 'Sin datos' : moneda(dia.productos[producto.key].venta) }} / {{ dia.productos[producto.key].meta === null ? 'Sin base de gastos' : moneda(dia.productos[producto.key].meta) }}</td><td :class="dia.productos[producto.key].cumple === true ? 'leyenda-cumple' : dia.productos[producto.key].cumple === false ? 'leyenda-incumple' : ''">{{ dia.parcial ? 'En curso' : !dia.productos[producto.key].exigible ? 'Sin exigencia' : !dia.con_datos ? 'Sin datos' : dia.productos[producto.key].meta === null ? 'Sin base de gastos' : dia.productos[producto.key].cumple ? 'Cumple' : 'No cumple' }}</td></template></template><td>{{ dia.venta === null ? 'Sin datos' : moneda(dia.venta) }}</td><td>{{ dia.meta === null ? 'Sin base de gastos' : moneda(dia.meta) }}</td><td :class="dia.cumple === true ? 'leyenda-cumple' : dia.cumple === false ? 'leyenda-incumple' : ''">{{ dia.parcial ? 'En curso' : !dia.con_datos ? 'Sin datos' : dia.meta === null ? 'Sin base de gastos' : dia.cumple ? 'Cumple' : 'No cumple' }}</td></tr></tbody></table></div>
                 </section>
                 <div class="detalle-controles">
                     <div v-if="!datos.rentabilidad" class="detalle-leyenda"><span class="leyenda-cumple">● Día cumplido</span><span class="leyenda-incumple">● Día no cumplido o sin venta</span><span class="leyenda-pendiente">● Sin datos / sin meta</span></div>

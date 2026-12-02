@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'bi' => ['/bi/incidencias' => 'bi.incidencias.view'],
     'ventas_api' => [
         '/generar-lotobet' => 'ventas_api.generar_lotobet.view',
         '/generar-lotonet' => 'ventas_api.generar_lotonet.view',

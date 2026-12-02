@@ -900,6 +900,13 @@
                                 </a>
                             </li>
                         @endif
+                        @if($sidebarUser->can('bi.incidencias.view'))
+                            <li class="nav-item">
+                                <a href="{{ route('bi.incidencias.index') }}" class="nav-link menu-link {{ request()->is('bi/incidencias*') ? 'active' : '' }}">
+                                    <i class="ri-alarm-warning-line"></i> <span>Incidencias de terminales</span>
+                                </a>
+                            </li>
+                        @endif
                         @if($sidebarUser->can('contabilidad.view') || $allowedViewModules->contains('contabilidad'))
                             <li class="nav-item">
                                 <a href="{{ route('contabilidad.index') }}"
