@@ -10,6 +10,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class AgenciaTerminalCatalogo
 {
@@ -113,30 +114,38 @@ class AgenciaTerminalCatalogo
 
     /**
      * @param  array<int, array{terminal: string, nombre: string}>|null  $sinVentas
-     * @return array<int, array{id: int, nombre: string, cantidadTerminales: int, terminalesSinVentas: array|null}>
+     * @return array<int, array{id: int, nombre: string, cantidadTerminales: int, terminalesSinVentas: array|null, vinculacionDisponible: bool, usuarioSistema: array{id: int, nombre: string}|null}>
      */
     public function encargadosHoy(?array $sinVentas, ?string $empresa = null, ?string $ruta = null): array
     {
         $sinVentaPorTerminal = $sinVentas === null ? null : array_column($sinVentas, null, 'terminal');
+        $vinculacionDisponible = Schema::hasTable('usuario_empleados');
 
-        return ZonaEncargado::query()->where('puesto', 'encargado')->whereNotNull('empleado_id')
+        $consulta = ZonaEncargado::query()->where('puesto', 'encargado')->whereNotNull('empleado_id')
             ->with(['agencias' => fn (BelongsToMany $relacion) => $relacion->lotobet()->where('estatus', 1)
                 ->whereNotNull('terminal')->whereRaw("TRIM(terminal) <> ''")
                 ->when($empresa, fn (Builder $query): Builder => $query->where('empresa', $empresa))
-                ->when($ruta, fn (Builder $query): Builder => $query->where('ruta', $ruta))])
-            ->orderBy('nombre')->get()->map(function (ZonaEncargado $encargado) use ($sinVentaPorTerminal): array {
-                $terminales = $encargado->agencias->map(fn (Agencia $agencia): string => ltrim(trim((string) $agencia->terminal), '0') ?: '0')
-                    ->unique()->sort(SORT_NATURAL)->values();
+                ->when($ruta, fn (Builder $query): Builder => $query->where('ruta', $ruta))]);
+        if ($vinculacionDisponible) {
+            $consulta->with(['empleado:id', 'empleado.vinculoUsuario.usuario:id,name']);
+        }
 
-                return [
-                    'id' => $encargado->id,
-                    'nombre' => trim($encargado->nombre.' '.$encargado->apellido),
-                    'cantidadTerminales' => $terminales->count(),
-                    'terminalesSinVentas' => $sinVentaPorTerminal === null ? null : $terminales
-                        ->filter(fn (string $terminal): bool => isset($sinVentaPorTerminal[$terminal]))
-                        ->map(fn (string $terminal): array => $sinVentaPorTerminal[$terminal])->values()->all(),
-                ];
-            })->all();
+        return $consulta->orderBy('nombre')->get()->map(function (ZonaEncargado $encargado) use ($sinVentaPorTerminal, $vinculacionDisponible): array {
+            $terminales = $encargado->agencias->map(fn (Agencia $agencia): string => ltrim(trim((string) $agencia->terminal), '0') ?: '0')
+                ->unique()->sort(SORT_NATURAL)->values();
+            $usuario = $vinculacionDisponible ? $encargado->empleado?->vinculoUsuario?->usuario : null;
+
+            return [
+                'id' => $encargado->id,
+                'nombre' => trim($encargado->nombre.' '.$encargado->apellido),
+                'vinculacionDisponible' => $vinculacionDisponible,
+                'usuarioSistema' => $usuario ? ['id' => $usuario->id, 'nombre' => $usuario->name] : null,
+                'cantidadTerminales' => $terminales->count(),
+                'terminalesSinVentas' => $sinVentaPorTerminal === null ? null : $terminales
+                    ->filter(fn (string $terminal): bool => isset($sinVentaPorTerminal[$terminal]))
+                    ->map(fn (string $terminal): array => $sinVentaPorTerminal[$terminal])->values()->all(),
+            ];
+        })->all();
     }
 
     /**

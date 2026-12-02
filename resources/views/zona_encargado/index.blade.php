@@ -79,6 +79,8 @@
             background-color: #e7f5ff !important;
         }
 
+        .encargado-usuario-select { min-width: 250px; }
+
         @media (max-width: 991.98px) {
             .encargado-create-form {
                 grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -262,6 +264,7 @@
                                                 <th>Cédula</th>
                                                 <th>Teléfono</th>
                                                 <th>Puesto</th>
+                                                <th>Usuario del sistema</th>
                                                 <th class="text-center">Agencias Asignadas</th>
                                                 <th class="text-center" style="width:180px;">Acciones</th>
                                             </tr>
@@ -297,6 +300,38 @@
                                                     </td>
                                                     <td>{{ $item->telefono }}</td>
                                                     <td class="text-capitalize">{{ $item->puesto }}</td>
+                                                    <td>
+                                                        @php
+                                                            $usuarioVinculado = $vinculosUsuariosDisponibles ? $item->empleado?->vinculoUsuario?->usuario : null;
+                                                            $empleadoActivo = $item->empleado && in_array(trim((string) $item->empleado->fechasalida), ['', '0000-00-00'], true);
+                                                        @endphp
+                                                        @if($puedeVincularUsuarios && $item->puesto === 'encargado' && $item->empleado)
+                                                            <select class="form-select form-select-sm encargado-usuario-select"
+                                                                aria-label="Usuario del sistema de {{ $item->nombre }} {{ $item->apellido }}"
+                                                                data-url="{{ route('zona-encargados.usuario', $item) }}"
+                                                                data-empleado-id="{{ $item->empleado_id }}"
+                                                                data-empleado-activo="{{ $empleadoActivo ? '1' : '0' }}"
+                                                                data-usuario-actual="{{ $usuarioVinculado?->id }}"
+                                                                @disabled(! $empleadoActivo && ! $usuarioVinculado)>
+                                                                <option value="">Sin usuario</option>
+                                                                @foreach($usuariosSistema as $usuarioSistema)
+                                                                    @php($empleadoDeCuenta = $usuarioSistema->vinculoEmpleado?->empleado_id)
+                                                                    <option value="{{ $usuarioSistema->id }}"
+                                                                        data-usuario-label="{{ $usuarioSistema->name }} · {{ $usuarioSistema->email }}"
+                                                                        data-empleado-vinculado="{{ $empleadoDeCuenta }}"
+                                                                        @selected($usuarioVinculado?->id === $usuarioSistema->id)
+                                                                        @disabled((! $empleadoActivo || ($empleadoDeCuenta && (int) $empleadoDeCuenta !== (int) $item->empleado_id)) && $usuarioVinculado?->id !== $usuarioSistema->id)>
+                                                                        {{ $usuarioSistema->name }} · {{ $usuarioSistema->email }}{{ $empleadoDeCuenta && (int) $empleadoDeCuenta !== (int) $item->empleado_id ? ' · Ya vinculado' : '' }}
+                                                                    </option>
+                                                                @endforeach
+                                                            </select>
+                                                            <span class="encargado-usuario-estado small d-block mt-1 text-muted" role="status" aria-live="polite">{{ $empleadoActivo ? 'Se guarda al seleccionar.' : 'Empleado con salida: solo puede retirar la cuenta.' }}</span>
+                                                        @elseif($usuarioVinculado)
+                                                            {{ $usuarioVinculado->name }}<small class="d-block text-muted">{{ $usuarioVinculado->email }}</small>
+                                                        @else
+                                                            <span class="text-muted">{{ $item->empleado_id ? 'Sin usuario' : 'Asigne primero un empleado' }}</span>
+                                                        @endif
+                                                    </td>
                                                     <td class="text-center">
                                                         <button
                                                             type="button"
@@ -351,7 +386,7 @@
                                                 </tr>
                                             @empty
                                                 <tr>
-                                                    <td colspan="10" class="text-center text-muted">No hay registros disponibles.</td>
+                                                    <td colspan="11" class="text-center text-muted">No hay registros disponibles.</td>
                                                 </tr>
                                             @endforelse
                                         </tbody>
@@ -478,6 +513,7 @@
 @endsection
 
 @section('script')
+<script type="module" src="{{ asset('js/encargado-usuarios.js') }}?v={{ filemtime(public_path('js/encargado-usuarios.js')) }}"></script>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const asignacionesAgencia = @json($asignacionesAgencia ?? []);

@@ -183,7 +183,7 @@ class IncidenciasTerminalesTest extends TestCase
             'evidencia' => UploadedFile::fake()->create('archivo.php', 1, 'application/x-php')]))->assertUnprocessable()->assertJsonValidationErrors('evidencia');
     }
 
-    public function test_superadmin_can_link_accounts_and_reporters_cannot_escalate_their_access(): void
+    public function test_superadmin_links_from_the_manager_table_and_the_old_bi_flow_only_redirects(): void
     {
         $cuenta = User::factory()->create(['must_change_password' => false]);
         $datos = ['user_id' => $cuenta->id, 'encargado_id' => $this->zona->id, 'confirmado' => true];
@@ -191,12 +191,14 @@ class IncidenciasTerminalesTest extends TestCase
         $admin = User::factory()->create(['must_change_password' => false]);
         $admin->assignRole('superadmin');
         UsuarioEmpleado::query()->delete();
-        $this->actingAs($admin)->post(route('bi.incidencias.vincular'), $datos)->assertRedirect();
+        $this->actingAs($admin)->post(route('bi.incidencias.vincular'), $datos)->assertRedirect(route('zona-encargados.index'));
+        $this->assertDatabaseCount('usuario_empleados', 0);
+        $this->patchJson(route('zona-encargados.usuario', $this->zona), ['user_id' => $cuenta->id, 'empleado_id' => $this->zona->empleado_id, 'usuario_anterior_id' => null])->assertOk();
         $this->assertTrue($cuenta->fresh()->can('bi.incidencias.report'));
         $this->assertFalse($cuenta->fresh()->can('bi.incidencias.manage'));
         $this->assertDatabaseHas('usuario_empleados', ['user_id' => $cuenta->id, 'empleado_id' => $this->zona->empleado_id]);
         $this->actingAs($cuenta)->get(route('bi.incidencias.index'))->assertOk()->assertInertia(fn (Assert $page) => $page
-            ->where('permisos.gestionar', false)->has('terminales', 1)->has('cuentas', 0));
+            ->where('permisos.gestionar', false)->has('terminales', 1)->missing('cuentas')->missing('vinculos'));
     }
 
     public function test_hourly_snapshots_freeze_daily_assignments_and_do_not_double_count_accumulations(): void

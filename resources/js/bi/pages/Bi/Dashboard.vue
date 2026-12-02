@@ -13,6 +13,7 @@ const props = defineProps({
     menuUrl: { type: String, required: true },
     biUrl: { type: String, required: true },
     incidenciasUrl: { type: String, default: null },
+    zonaEncargadosUrl: { type: String, default: null },
     incidenciasActivas: { type: Object, default: () => ({}) },
     encargadosUrl: { type: String, required: true },
     diaEncargadosUrl: { type: String, required: true },
@@ -208,6 +209,8 @@ const routeFilter = ref(props.rutaSeleccionada);
 const encargadoFiltro = ref('');
 const encargadosHoyFiltrados = computed(() => props.encargadosTerminalesHoy.filter((encargado) =>
     !encargadoFiltro.value || String(encargado.id) === String(encargadoFiltro.value)));
+const incidenciasEncargadosUrl = computed(() => !props.incidenciasUrl ? '' : props.incidenciasUrl
+    + (encargadoFiltro.value ? `?encargado_id=${encodeURIComponent(encargadoFiltro.value)}` : ''));
 const filtroActivo = computed(() => Boolean(company.value || zone.value || routeFilter.value));
 const alcancePanel = computed(() => [company.value, zone.value, routeFilter.value].filter(Boolean).join(' · ') || 'Consorcio');
 const search = ref('');
@@ -271,7 +274,7 @@ onMounted(() => {
                 desde: from.value,
                 hasta: until.value,
             }, {
-                only: ['lecturasPorHora', 'lecturasSemanaAnterior', 'rutasConMasVenta', 'indicadores', 'quinielaLotekaHoy', 'megaChanceHoy', 'alertasProductos', 'promediosHistoricos', 'terminales', 'horaVentasCatalogo', 'terminalesSinVentas', 'encargadosTerminalesHoy'],
+                only: ['lecturasPorHora', 'lecturasSemanaAnterior', 'rutasConMasVenta', 'indicadores', 'quinielaLotekaHoy', 'megaChanceHoy', 'alertasProductos', 'promediosHistoricos', 'terminales', 'horaVentasCatalogo', 'terminalesSinVentas', 'encargadosTerminalesHoy', 'incidenciasActivas'],
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
@@ -786,11 +789,11 @@ function recalcularVentas() {
                     </div>
                 </section>
                 <section v-if="activeTab === 'encargados'" class="bi-panel bi-today bi-encargados-terminales" aria-label="Terminales por encargado">
-                    <div class="bi-title"><h2>TERMINALES POR ENCARGADO</h2><a v-if="incidenciasUrl" :href="incidenciasUrl" class="bi-meta-button">Incidencias y reporte semanal</a><span>Día en curso · {{ fechaLecturas }}</span></div>
+                    <div class="bi-title"><h2>TERMINALES POR ENCARGADO</h2><a v-if="zonaEncargadosUrl" :href="zonaEncargadosUrl" class="bi-meta-button">Encargados y usuarios</a><a v-if="incidenciasUrl" :href="incidenciasEncargadosUrl" class="bi-meta-button">Incidencias y reporte semanal</a><span>Día en curso · {{ fechaLecturas }}</span></div>
                     <p class="bi-caption">Terminales activas de LotoBet asignadas, según empresa y ruta. Ventas de loterías acumuladas de hoy.</p>
                     <div class="bi-encargados-mini-grid">
                         <article v-for="encargado in encargadosHoyFiltrados" :key="encargado.id" class="bi-encargado-mini">
-                            <h3>{{ encargado.nombre }}</h3>
+                            <h3>{{ encargado.nombre }}</h3><p v-if="encargado.vinculacionDisponible" class="bi-caption">Usuario: {{ encargado.usuarioSistema?.nombre || 'Sin usuario vinculado' }}</p>
                             <strong>{{ formatNumber(encargado.cantidadTerminales) }}</strong>
                             <span>Terminales asignadas</span>
                             <p v-if="encargado.terminalesSinVentas === null" class="bi-caption" role="status">Esperando captura de ventas.</p>

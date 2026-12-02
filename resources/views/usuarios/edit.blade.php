@@ -24,7 +24,7 @@
                 </div>
                 <!-- end page title -->
                 @if(auth()->user()?->hasRole('superadmin'))
-                    <a href="{{ route('usuarios.empleados.index', ['usuario' => $usuario->id]) }}" class="btn btn-outline-primary mb-3">Vincular este usuario con un empleado de la maestra</a>
+                    <a href="{{ route('zona-encargados.index') }}" class="btn btn-outline-primary mb-3">Vincular usuario desde Zona encargados</a>
                 @endif
 
                 <div class="row">

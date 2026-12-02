@@ -23,7 +23,7 @@
                 </div>
                 <!-- end page title -->
                 @if(auth()->user()?->hasRole('superadmin'))
-                    <a href="{{ route('usuarios.empleados.index') }}" class="btn btn-outline-primary mb-3">Vincular cuentas con empleados</a>
+                    <a href="{{ route('zona-encargados.index') }}" class="btn btn-outline-primary mb-3">Vincular usuarios de encargados</a>
                 @endif
 
                 <div class="row">

@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Bi\ActualizarIncidenciaTerminalRequest;
 use App\Http\Requests\Bi\ConsultarIncidenciasTerminalRequest;
 use App\Http\Requests\Bi\GuardarIncidenciaTerminalRequest;
-use App\Http\Requests\Bi\VincularEncargadoUsuarioRequest;
 use App\Models\BiEncargadoSeguimientoDia;
 use App\Models\IncidenciaTerminal;
 use App\Models\ZonaEncargado;
@@ -76,10 +75,8 @@ class IncidenciaTerminalController extends Controller
             'filtros' => ['semana' => $semana->toDateString(), 'encargado_id' => $filtros['encargado_id'] ?? '', 'estado' => $estado, 'terminal' => $terminal],
             'motivos' => IncidenciaTerminal::MOTIVOS, 'estados' => IncidenciaTerminal::ESTADOS,
             'permisos' => ['reportar' => $usuario->can('bi.incidencias.report'), 'gestionar' => $usuario->can('bi.incidencias.manage'), 'vincular' => $puedeVincular],
-            'cuentas' => [],
-            'vinculos' => [],
             'indiceUrl' => route('bi.incidencias.index', [], false), 'crearUrl' => route('bi.incidencias.store', [], false),
-            'vincularUrl' => route('usuarios.empleados.index', [], false), 'biUrl' => app(\App\ViewPermissionCatalog::class)->allowsPath($usuario, '/bi') ? route('bi.index', [], false) : null,
+            'vincularUrl' => route('zona-encargados.index', [], false), 'biUrl' => app(\App\ViewPermissionCatalog::class)->allowsPath($usuario, '/bi') ? route('bi.index', [], false) : null,
         ]);
     }
 
@@ -105,13 +102,11 @@ class IncidenciaTerminalController extends Controller
         return Storage::disk('local')->download($caso->evidencia_path, 'evidencia-'.$caso->id.'.'.pathinfo($caso->evidencia_path, PATHINFO_EXTENSION), ['X-Content-Type-Options' => 'nosniff']);
     }
 
-    public function vincular(VincularEncargadoUsuarioRequest $request, \App\Services\VincularUsuarioEmpleado $servicio): RedirectResponse
+    public function vincular(Request $request): RedirectResponse
     {
-        $datos = $request->validated();
-        $encargado = ZonaEncargado::query()->findOrFail($datos['encargado_id']);
-        $servicio->vincular($request->user(), (int) $datos['user_id'], (int) $encargado->empleado_id, true);
+        abort_unless($request->user()?->hasRole('superadmin'), 403);
 
-        return back();
+        return to_route('zona-encargados.index');
     }
 
     /** @return array<string, mixed> */

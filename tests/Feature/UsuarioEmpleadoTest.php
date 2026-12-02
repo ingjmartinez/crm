@@ -42,7 +42,7 @@ class UsuarioEmpleadoTest extends TestCase
         }
         Schema::create('empleados', function (Blueprint $table): void {
             $table->id();
-            foreach (['companyid', 'empleadoid', 'nombres', 'apellidos', 'email', 'cedula', 'fechasalida'] as $campo) {
+            foreach (['companyid', 'empleadoid', 'nombres', 'apellidos', 'email', 'cedula', 'fechasalida', 'depto', 'tel1'] as $campo) {
                 $table->string($campo)->nullable();
             }
             $table->unique(['companyid', 'empleadoid']);
@@ -55,7 +55,7 @@ class UsuarioEmpleadoTest extends TestCase
             $table->integer('estatus')->default(1);
             $table->timestamps();
         });
-        foreach (['2026_11_27_121812_create_zona_encargados_tables.php', '2026_12_02_115749_create_incidencias_terminales_tables.php',
+        foreach (['2026_11_27_121812_create_zona_encargados_tables.php', '2026_11_27_124317_create_zonas_table.php', '2026_12_02_115749_create_incidencias_terminales_tables.php',
             '2026_12_02_124555_create_usuario_empleados_tables.php'] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
@@ -276,5 +276,98 @@ class UsuarioEmpleadoTest extends TestCase
         $this->delete(route('usuarios.empleados.destroy'), $this->datos(['motivo' => 'Empleado retirado de la maestra.']))->assertRedirect();
         $this->assertDatabaseCount('usuario_empleados', 0);
         $this->assertDatabaseHas('usuario_empleado_auditorias', ['accion' => 'desvincular', 'empleado_id' => $this->empleado->id]);
+    }
+
+    private function seleccionUsuario(?int $usuarioId, ?int $anteriorId = null): array
+    {
+        return ['user_id' => $usuarioId, 'usuario_anterior_id' => $anteriorId, 'empleado_id' => $this->empleado->id];
+    }
+
+    public function test_manager_table_shows_the_user_selector_and_saves_the_account_for_its_master_employee(): void
+    {
+        $this->actingAs($this->admin)->get(route('zona-encargados.index'))->assertOk()
+            ->assertSee('Usuario del sistema')->assertSee('encargado-usuario-select')->assertSee($this->cuenta->email);
+        $this->patchJson(route('zona-encargados.usuario', $this->encargado), $this->seleccionUsuario($this->cuenta->id))
+            ->assertOk()->assertJsonPath('user_id', $this->cuenta->id)->assertJsonPath('mensaje', 'Guardado');
+        $this->assertSame($this->empleado->id, $this->cuenta->fresh()->empleado->id);
+        $this->assertTrue($this->cuenta->fresh()->can('bi.incidencias.report'));
+        $html = $this->get(route('zona-encargados.index'))->assertOk()->getContent();
+        $this->assertMatchesRegularExpression('/<option\\s+value="'.$this->cuenta->id.'"[^>]*\\bselected\\b/s', $html);
+        $this->patchJson(route('zona-encargados.usuario', $this->encargado), $this->seleccionUsuario($this->cuenta->id, $this->cuenta->id))->assertOk();
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 1);
+    }
+
+    public function test_changing_or_clearing_the_row_account_is_atomic_and_audited(): void
+    {
+        $otraCuenta = User::factory()->create();
+        $url = route('zona-encargados.usuario', $this->encargado);
+        $this->actingAs($this->admin)->patchJson($url, $this->seleccionUsuario($this->cuenta->id))->assertOk();
+        $this->patchJson($url, $this->seleccionUsuario($otraCuenta->id, $this->cuenta->id))->assertOk();
+        $this->assertDatabaseCount('usuario_empleados', 1);
+        $this->assertNull(app(AccesoIncidencias::class)->encargadoId($this->cuenta));
+        $this->assertSame($this->encargado->id, app(AccesoIncidencias::class)->encargadoId($otraCuenta));
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 3);
+        $this->patchJson($url, $this->seleccionUsuario(null, $otraCuenta->id))->assertOk()->assertJsonPath('user_id', null);
+        $this->assertDatabaseCount('usuario_empleados', 0);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 4);
+    }
+
+    public function test_an_account_used_by_another_employee_does_not_remove_the_previous_row_binding(): void
+    {
+        $otraCuenta = User::factory()->create();
+        $otroEmpleado = Empleado::factory()->create();
+        $this->actingAs($this->admin)->post(route('usuarios.empleados.store'), $this->datos(['user_id' => $otraCuenta->id, 'empleado_id' => $otroEmpleado->id]))->assertRedirect();
+        $url = route('zona-encargados.usuario', $this->encargado);
+        $this->patchJson($url, $this->seleccionUsuario($this->cuenta->id))->assertOk();
+        $this->patchJson($url, $this->seleccionUsuario($otraCuenta->id, $this->cuenta->id))->assertUnprocessable()->assertJsonValidationErrors('user_id');
+        $this->assertSame($this->empleado->id, $this->cuenta->fresh()->empleado->id);
+        $this->assertSame($otroEmpleado->id, $otraCuenta->fresh()->empleado->id);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 2);
+    }
+
+    public function test_row_changes_reject_stale_employee_and_account_values_and_unauthorized_users(): void
+    {
+        $url = route('zona-encargados.usuario', $this->encargado);
+        $this->actingAs($this->cuenta)->patchJson($url, $this->seleccionUsuario($this->cuenta->id))->assertForbidden();
+        $this->actingAs($this->admin)->patchJson($url, [...$this->seleccionUsuario($this->cuenta->id), 'empleado_id' => 999])->assertUnprocessable();
+        $this->patchJson($url, $this->seleccionUsuario($this->cuenta->id, $this->admin->id))->assertUnprocessable();
+        $this->assertDatabaseCount('usuario_empleados', 0);
+        $this->empleado->update(['fechasalida' => '2026-12-01']);
+        $this->patchJson($url, $this->seleccionUsuario($this->cuenta->id))->assertUnprocessable();
+        $this->assertDatabaseCount('usuario_empleados', 0);
+    }
+
+    public function test_manager_table_binding_drives_bi_cards_incident_access_and_weekly_report_after_account_changes(): void
+    {
+        Schema::create('bi_venta_horas', function (Blueprint $table): void {
+            $table->id();
+            $table->date('fecha');
+            $table->unsignedTinyInteger('hora');
+            $table->json('productos_terminales')->nullable();
+            $table->dateTime('capturado_en');
+        });
+        $url = route('zona-encargados.usuario', $this->encargado);
+        $this->actingAs($this->admin)->patchJson($url, $this->seleccionUsuario($this->cuenta->id))->assertOk();
+        $this->assertSame($this->cuenta->id, app(\App\Services\Bi\AgenciaTerminalCatalogo::class)->encargadosHoy([])[0]['usuarioSistema']['id']);
+        $this->actingAs($this->cuenta)->post(route('bi.incidencias.store'), ['agencia_id' => 1, 'motivo' => 'sin_internet'])->assertRedirect();
+        $caso = \App\Models\IncidenciaTerminal::query()->sole();
+        \App\Models\BiEncargadoSeguimientoDia::query()->create(['fecha' => '2026-12-02', 'hora' => 12,
+            'encargado_id' => $this->encargado->id, 'encargado_nombre' => $this->encargado->nombre,
+            'terminales' => [['id' => 1, 'terminal' => '12', 'venta' => 0]], 'ventas' => 0, 'sin_ventas' => 1, 'capturado_en' => now()]);
+        $this->get(route('bi.incidencias.index'))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('encargados.0.id', $this->encargado->id)->where('terminales.0.id', 1)
+            ->where('reporte.dias.2.conIncidencia', 1)->where('reporte.nuevas', 1));
+        $nuevaCuenta = User::factory()->create(['must_change_password' => false]);
+        $this->actingAs($this->admin)->patchJson($url, $this->seleccionUsuario($nuevaCuenta->id, $this->cuenta->id))->assertOk();
+        $this->assertSame($nuevaCuenta->id, app(\App\Services\Bi\AgenciaTerminalCatalogo::class)->encargadosHoy([])[0]['usuarioSistema']['id']);
+        $this->actingAs($this->cuenta)->get(route('bi.incidencias.index'))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->has('encargados', 0)->has('terminales', 0)->has('incidencias.data', 0));
+        $this->getJson(route('bi.incidencias.index', ['caso' => $caso->id]))->assertNotFound();
+        $this->postJson(route('bi.incidencias.store'), ['agencia_id' => 1, 'motivo' => 'sin_energia'])->assertForbidden();
+        $this->actingAs($nuevaCuenta)->get(route('bi.incidencias.index', ['caso' => $caso->id]))->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('seleccionado.id', $caso->id)->where('encargados.0.id', $this->encargado->id)->has('terminales', 1)
+            ->where('reporte.dias.2.conIncidencia', 1));
+        $this->actingAs($this->admin)->patchJson($url, $this->seleccionUsuario(null, $nuevaCuenta->id))->assertOk();
+        $this->assertNull(app(\App\Services\Bi\AgenciaTerminalCatalogo::class)->encargadosHoy([])[0]['usuarioSistema']);
     }
 }

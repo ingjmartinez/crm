@@ -164,6 +164,8 @@ class DashboardController extends Controller
             'alertasProductos' => fn () => $alertasProductos->resumir($lecturas->last(), $snapshot, $datosZona['terminales'] ?? null),
             'menuUrl' => route('dashboard.index'),
             'biUrl' => route('bi.index', [], false),
+            'zonaEncargadosUrl' => \Illuminate\Support\Facades\Schema::hasTable('usuario_empleados') && $request->user()?->exists && $request->user()->can('zona_encargados.view')
+                ? route('zona-encargados.index', [], false) : null,
             'incidenciasUrl' => \Illuminate\Support\Facades\Schema::hasTable('incidencia_terminales') && $request->user()?->can('bi.incidencias.view') ? route('bi.incidencias.index', [], false) : null,
             'incidenciasActivas' => \Illuminate\Support\Facades\Schema::hasTable('incidencia_terminales') && $request->user()?->can('bi.incidencias.view')
                 ? app(\App\Services\Bi\AccesoIncidencias::class)->incidencias($request->user())->where('abierta', 1)

@@ -4,7 +4,7 @@ import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import ReporteIncidenciaRapida from '../../Components/ReporteIncidenciaRapida.vue';
 
 const props = defineProps({ incidencias: Object, seleccionado: Object, encargados: Array, terminales: Array, reporte: Object,
-    filtros: Object, motivos: Object, estados: Object, permisos: Object, cuentas: Array, vinculos: Array,
+    filtros: Object, motivos: Object, estados: Object, permisos: Object,
     indiceUrl: String, crearUrl: String, vincularUrl: String, biUrl: String, abrirReporte: Boolean });
 const filtros = ref({ ...props.filtros });
 const reporteEnEdicion = ref(false);
@@ -79,9 +79,9 @@ onUnmounted(() => window.clearInterval(temporizador));
     </details>
     <div class="row">
         <div v-if="permisos.vincular" class="col-xl-4">
-            <section class="card"><div class="card-header"><h2 class="h5 mb-0">Vincular cuenta de encargado</h2></div><div class="card-body">
-                <p class="text-muted">Selecciona una cuenta existente y su empleado de la maestra. El encargado y las terminales se detectan desde esa relación.</p>
-                <Link :href="vincularUrl" class="btn btn-outline-primary">Vincular usuario con empleado</Link>
+            <section class="card"><div class="card-header"><h2 class="h5 mb-0">Encargados y usuarios</h2></div><div class="card-body">
+                <p class="text-muted">En Zona encargados, elige la cuenta en la columna Usuario del sistema. Se guarda en la misma fila.</p>
+                <a :href="vincularUrl" class="btn btn-outline-primary">Ir a Zona encargados</a>
             </div></section>
 
         </div>

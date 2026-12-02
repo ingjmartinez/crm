@@ -715,6 +715,8 @@ Route::middleware(['auth', 'force.password.change', \App\Http\Middleware\EnsureV
         ->middleware('role:superadmin|admin2')
         ->name('zona-encargados.auditoria');
     Route::resource('zona-encargados', ZonaEncargadoController::class)->except(['show', 'edit']);
+    Route::patch('zona-encargados/{zona_encargado}/usuario', [ZonaEncargadoController::class, 'asignarUsuario'])
+        ->name('zona-encargados.usuario');
     Route::post('zona-encargados/{zona_encargado}/asignar-agencias', [ZonaEncargadoController::class, 'asignarAgencias'])
         ->name('zona-encargados.asignar-agencias');
 

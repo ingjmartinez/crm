@@ -239,13 +239,16 @@ assert.ok(source.includes('v-for="encargado in encargadosHoyFiltrados"'));
 assert.ok(source.includes('v-for="terminal in encargado.terminalesSinVentas"'));
 assert.ok(source.includes('encargado.terminalesSinVentas === null'));
 assert.ok(source.includes('encargado.cantidadTerminales'));
-const props = { encargadosTerminalesHoy: [{ id: 1 }, { id: 2 }] };
+const props = { encargadosTerminalesHoy: [{ id: 1 }, { id: 2 }], incidenciasUrl: '/bi/incidencias' };
 const filterSource = source.slice(source.indexOf('const encargadoFiltro ='), source.indexOf('const encargadosHoyFiltrados ='))
-    + source.match(/const encargadosHoyFiltrados = computed\([\s\S]*?\);/)[0];
-const panel = new Function('computed', 'ref', 'props', filterSource + '\nreturn { encargadoFiltro, encargadosHoyFiltrados };')(computed, ref, props);
+    + source.match(/const encargadosHoyFiltrados = computed\([\s\S]*?\);/)[0]
+    + source.match(/const incidenciasEncargadosUrl = computed\([\s\S]*?\);/)[0];
+const panel = new Function('computed', 'ref', 'props', filterSource + '\nreturn { encargadoFiltro, encargadosHoyFiltrados, incidenciasEncargadosUrl };')(computed, ref, props);
 assert.equal(panel.encargadosHoyFiltrados.value.length, 2);
+assert.equal(panel.incidenciasEncargadosUrl.value, '/bi/incidencias');
 panel.encargadoFiltro.value = '2';
 assert.deepEqual(panel.encargadosHoyFiltrados.value, [{ id: 2 }]);
+assert.equal(panel.incidenciasEncargadosUrl.value, '/bi/incidencias?encargado_id=2');
 panel.encargadoFiltro.value = '3';
 assert.deepEqual(panel.encargadosHoyFiltrados.value, []);
 assert.match(source, /\.bi-encargados-blocks\s*\{\s*display: grid;\s*grid-auto-rows: auto;\s*\}/);

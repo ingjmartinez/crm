@@ -5,20 +5,24 @@ namespace App\Http\Controllers;
 use App\Exports\AgenciasAsignadasEncargadoExport;
 use App\Exports\ZonaEncargadoExport;
 use App\Http\Requests\AsignarAgenciasEncargadoRequest;
+use App\Http\Requests\AsignarUsuarioEncargadoRequest;
 use App\Http\Requests\IntercambiarEncargadoRequest;
 use App\Http\Requests\SearchEncargadoEmpleadoRequest;
 use App\Http\Requests\StoreZonaEncargadoRequest;
 use App\Http\Requests\UpdateZonaEncargadoRequest;
 use App\Models\Agencia;
 use App\Models\Empleado;
+use App\Models\User;
 use App\Models\Zona;
 use App\Models\ZonaEncargado;
 use App\Models\ZonaEncargadoAuditoria;
+use App\Services\VincularUsuarioEmpleado;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
@@ -36,12 +40,18 @@ class ZonaEncargadoController extends Controller
         $buscar = trim((string) $request->query('buscar', ''));
         $buscarDigits = preg_replace('/\D+/', '', $buscar);
         $buscarCedulaSinCeros = ltrim((string) $buscarDigits, '0');
+        $vinculosUsuariosDisponibles = Schema::hasTable('usuario_empleados');
+        $puedeVincularUsuarios = $vinculosUsuariosDisponibles && ($request->user()?->hasRole('superadmin') ?? false);
+        $usuariosSistema = $puedeVincularUsuarios ? User::query()->with('vinculoEmpleado:id,user_id,empleado_id')->orderBy('name')->get(['id', 'name', 'email']) : collect();
 
-        $registrosQuery = ZonaEncargado::with([
+        $relaciones = [
             'agencias:id,agencia,nombre_agencia,terminal',
-            'empleado:id,empleadoid,companyid',
-        ])
-            ->withCount('agencias');
+            'empleado:id,empleadoid,companyid,fechasalida',
+        ];
+        if ($vinculosUsuariosDisponibles) {
+            $relaciones[] = 'empleado.vinculoUsuario.usuario:id,name,email';
+        }
+        $registrosQuery = ZonaEncargado::with($relaciones)->withCount('agencias');
 
         $this->aplicarBusqueda($registrosQuery, $buscar, $buscarDigits, $buscarCedulaSinCeros);
 
@@ -140,8 +150,21 @@ class ZonaEncargadoController extends Controller
             'buscar',
             'empresas',
             'departamentos',
-            'bloques'
+            'bloques',
+            'vinculosUsuariosDisponibles',
+            'puedeVincularUsuarios',
+            'usuariosSistema'
         ));
+    }
+
+    public function asignarUsuario(AsignarUsuarioEncargadoRequest $request, ZonaEncargado $zona_encargado, VincularUsuarioEmpleado $servicio): JsonResponse
+    {
+        $datos = $request->validated();
+        $vinculo = $servicio->asignarEnEncargado($request->user(), $zona_encargado->id, (int) $datos['empleado_id'],
+            isset($datos['user_id']) ? (int) $datos['user_id'] : null,
+            isset($datos['usuario_anterior_id']) ? (int) $datos['usuario_anterior_id'] : null);
+
+        return response()->json(['user_id' => $vinculo?->user_id, 'mensaje' => $vinculo ? 'Guardado' : 'Sin usuario vinculado']);
     }
 
     public function export(Request $request): BinaryFileResponse

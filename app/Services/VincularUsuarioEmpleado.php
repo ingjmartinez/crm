@@ -11,6 +11,27 @@ use Illuminate\Validation\ValidationException;
 
 class VincularUsuarioEmpleado
 {
+    public function asignarEnEncargado(User $actor, int $encargadoId, int $empleadoEsperadoId, ?int $usuarioId, ?int $usuarioAnteriorId): ?UsuarioEmpleado
+    {
+        abort_unless($actor->hasRole('superadmin'), 403);
+
+        return UsuarioEmpleado::query()->getConnection()->transaction(function () use ($actor, $encargadoId, $empleadoEsperadoId, $usuarioId, $usuarioAnteriorId): ?UsuarioEmpleado {
+            $encargado = ZonaEncargado::query()->lockForUpdate()->findOrFail($encargadoId);
+            if ($encargado->puesto !== 'encargado' || ! $encargado->empleado_id || (int) $encargado->empleado_id !== $empleadoEsperadoId) {
+                throw ValidationException::withMessages(['user_id' => 'El empleado del encargado cambió. Actualice la pantalla antes de vincular la cuenta.']);
+            }
+            $actual = UsuarioEmpleado::query()->where('empleado_id', $empleadoEsperadoId)->lockForUpdate()->first();
+            if ($actual?->user_id !== $usuarioAnteriorId) {
+                throw ValidationException::withMessages(['user_id' => 'La cuenta vinculada cambió. Actualice la pantalla antes de continuar.']);
+            }
+            if ($actual && $actual->user_id !== $usuarioId) {
+                $this->desvincular($actor, $actual->user_id, $empleadoEsperadoId, 'Cuenta actualizada desde la tabla de Zona encargados.');
+            }
+
+            return $usuarioId === null ? null : $this->vincular($actor, $usuarioId, $empleadoEsperadoId, true);
+        }, 3);
+    }
+
     public function vincular(User $actor, int $usuarioId, int $empleadoId, bool $habilitarIncidencias = false): UsuarioEmpleado
     {
         abort_unless($actor->hasRole('superadmin'), 403);
