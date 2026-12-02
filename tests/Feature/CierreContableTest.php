@@ -118,7 +118,10 @@ class CierreContableTest extends TestCase
             $this->post(route('contabilidad.cierre-contable.publicar', $cierre), [])->assertForbidden();
         }
         $this->actingAs($this->actor())->get(route('contabilidad.cierre-contable.index'))
-            ->assertOk()->assertViewIs('v2')->assertInertia(fn (Assert $page) => $page->component('Contabilidad/CierreContable')->where('disponible', true));
+            ->assertOk()->assertViewIs('v2')
+            ->assertSee('id="page-topbar"', false)->assertSee('id="navbar-nav"', false)
+            ->assertSee('class="crm-vue-content"', false)->assertDontSee('id="v2-sidebar"', false)
+            ->assertInertia(fn (Assert $page) => $page->component('Contabilidad/CierreContable')->where('disponible', true));
         $card = collect(config('module_hubs.contabilidad.items'))->firstWhere('nombre', 'Cierre contable');
         $this->assertSame('superadmin', $card['role']);
         $this->assertSame('/contabilidad/cierre-contable', $card['url']);

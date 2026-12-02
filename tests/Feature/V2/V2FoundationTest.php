@@ -56,7 +56,7 @@ class V2FoundationTest extends TestCase
         $this->getJson('/v2')->assertForbidden();
     }
 
-    public function test_superadmin_gets_an_independent_root_and_navigation(): void
+    public function test_superadmin_keeps_the_blade_shell_with_an_isolated_vue_content_root(): void
     {
         $user = User::factory()->create(['name' => 'Administrador V2']);
         $user->assignRole(Role::findOrCreate('superadmin', 'web'));
@@ -64,6 +64,9 @@ class V2FoundationTest extends TestCase
         $this->get('/v2/componentes')->assertNotFound();
         $this->get('/v2/__foundation-test')->assertOk()
             ->assertViewIs('v2')->assertSee('data-layout="vertical"', false)
+            ->assertSee('data-topbar="light"', false)->assertSee('data-sidebar="dark"', false)
+            ->assertSee('id="page-topbar"', false)->assertSee('id="navbar-nav"', false)
+            ->assertSee('class="crm-vue-content"', false)->assertDontSee('id="v2-sidebar"', false)
             ->assertDontSee('bi-loading')->assertInertia(fn (Assert $page) => $page
             ->component('FoundationTest', false)->where('auth.user.name', 'Administrador V2')
             ->missing('auth.user.password')->has('navigation', 4)

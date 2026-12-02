@@ -1,0 +1,12 @@
+@import "./velzon/config/saas/app";
+
+.crm-vue-content {
+    min-width: 0;
+    --ms-tag-bg: var(--vz-primary);
+    --ms-option-bg-selected: var(--vz-primary);
+    --ms-option-bg-selected-pointed: var(--vz-primary);
+    --slider-connect-bg: var(--vz-primary);
+    --slider-tooltip-bg: var(--vz-primary);
+    --toggle-bg-on: var(--vz-primary);
+    --toggle-border-on: var(--vz-primary);
+}
