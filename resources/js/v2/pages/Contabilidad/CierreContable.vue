@@ -51,7 +51,7 @@ onUnmounted(() => window.clearInterval(temporizador));
                     <div class="form-check mt-4"><input id="cierre-confirmar" v-model="form.confirmado" type="checkbox" class="form-check-input" required><label for="cierre-confirmar" class="form-check-label">Confirmo que se sincronizó el mes completo de esta empresa y que sus movimientos y clasificaciones están revisados.</label></div>
                     <p v-if="form.errors.confirmado" class="text-danger small" role="alert">{{ form.errors.confirmado }}</p>
                     <UiButton type="submit" variant="primary" class="w-100 mt-4" :disabled="form.processing || !disponible">{{ form.processing ? 'Preparando…' : 'Confirmar mes y calcular' }}</UiButton>
-                    <p class="small text-muted mt-3 mb-0">La terminal se obtiene del centro de costo. Los importes se calculan con débito menos crédito de cuentas de gasto fijo e incluyen el R20 guardado al calcular.</p>
+                    <p class="small text-muted mt-3 mb-0">Se parte de las terminales activas de la empresa y se cruzan con el id_viejo de sus centros de costo. Se excluyen los gastos de centros sin ese cruce. Si una terminal activa no tiene centro asociado, se mostrará un aviso para corregirla. El gasto fijo se calcula con débito menos crédito e incluye el R20 guardado al calcular.</p>
                 </form>
             </section>
         </div>

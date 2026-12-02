@@ -36,6 +36,18 @@ class CierreContableTest extends TestCase
         }
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         Queue::fake();
+        Schema::create('agencias', function (Blueprint $table): void {
+            $table->id();
+            foreach (['terminal', 'empresa', 'ruta', 'agencia', 'nombre_agencia'] as $campo) {
+                $table->string($campo)->nullable();
+            }
+            $table->integer('estatus')->default(1);
+            $table->timestamps();
+        });
+        DB::table('agencias')->insert([
+            ['terminal' => '0012', 'empresa' => 'Grupo Joselito', 'nombre_agencia' => 'Agencia activa Doce', 'estatus' => 1],
+            ['terminal' => '0012', 'empresa' => 'Negosur', 'nombre_agencia' => 'Agencia Negosur Doce', 'estatus' => 1],
+        ]);
         Schema::create('centros_de_costo', function (Blueprint $table): void {
             $table->id();
             $table->string('company_id');
@@ -158,23 +170,85 @@ class CierreContableTest extends TestCase
         $this->assertSame(1, $cierre->detalles()->count());
     }
 
-    public function test_unmapped_or_ambiguous_centers_fail_without_partial_details_or_publication(): void
+    public function test_expenses_outside_active_terminals_are_ignored_but_unmatched_active_terminals_need_attention(): void
     {
         DB::table('entradas_diario')->where('company_id', '168')->where('id_centro_costo', 101)->update(['id_centro_costo' => 999]);
-        $cierre = CierreContable::factory()->create();
-        (new CalcularCierreContableJob($cierre->id))->handle(app(CalcularCierreContable::class));
-        $this->assertSame('fallido', $cierre->refresh()->estado);
-        $this->assertStringContainsString('999', $cierre->error);
-        $this->assertSame(0, $cierre->detalles()->count());
+        DB::table('centros_de_costo')->insert(['company_id' => '168', 'id_centro_costo' => 999, 'descripcion' => 'Administración', 'id_viejo' => null]);
+        $cierre = $this->preparar();
+        $this->assertSame('preparado', $cierre->estado);
+        $this->assertEquals(1100, $cierre->total);
         $this->actingAs($this->actor());
         $this->publicar($cierre);
-        $this->assertNull($cierre->refresh()->publicado_en);
-        DB::table('centros_de_costo')->insert(['company_id' => '168-Grupo', 'id_centro_costo' => 100, 'descripcion' => 'Conflicto', 'id_viejo' => '13']);
-        DB::table('entradas_diario')->where('id_centro_costo', 999)->update(['id_centro_costo' => 101]);
+        DB::table('agencias')->insert(['terminal' => '0013', 'empresa' => 'Grupo Joselito', 'nombre_agencia' => 'Activa sin cruce', 'estatus' => 1]);
         $otro = CierreContable::factory()->create(['revision' => 2]);
         (new CalcularCierreContableJob($otro->id))->handle(app(CalcularCierreContable::class));
         $this->assertSame('fallido', $otro->refresh()->estado);
+        $this->assertStringContainsString('13', $otro->error);
+        $this->assertStringContainsString('Activa sin cruce', $otro->error);
+        $this->assertSame(0, $otro->detalles()->count());
+        $this->publicar($otro);
+        $this->assertNull($otro->refresh()->publicado_en);
+        $this->assertSame('publicado', $cierre->refresh()->estado);
+        $this->assertEquals(1100, $cierre->total);
+    }
+
+    public function test_ambiguous_centers_linked_to_an_active_terminal_cannot_produce_a_partial_close(): void
+    {
+        DB::table('centros_de_costo')->insert(['company_id' => '168-Grupo', 'id_centro_costo' => 100, 'descripcion' => 'Conflicto', 'id_viejo' => '13']);
+        $otro = CierreContable::factory()->create();
+        (new CalcularCierreContableJob($otro->id))->handle(app(CalcularCierreContable::class));
+        $this->assertSame('fallido', $otro->refresh()->estado);
         $this->assertStringContainsString('100', $otro->error);
+        $this->assertStringContainsString('12', $otro->error);
+        $this->assertSame(0, $otro->detalles()->count());
+    }
+
+    public function test_only_unique_active_terminals_of_the_selected_company_receive_expenses_and_r20(): void
+    {
+        DB::table('agencias')->insert([
+            ['terminal' => '12', 'empresa' => 'Grupo Joselito', 'estatus' => 1],
+            ['terminal' => '14', 'empresa' => 'Grupo Joselito', 'estatus' => 0],
+            ['terminal' => '15', 'empresa' => 'Negosur', 'estatus' => 1],
+        ]);
+        DB::table('centros_de_costo')->insert([
+            ['company_id' => '168-Grupo', 'id_centro_costo' => 100, 'descripcion' => 'Registro sin ID viejo', 'id_viejo' => null],
+            ['company_id' => '168', 'id_centro_costo' => 200, 'descripcion' => 'Inactiva', 'id_viejo' => '14'],
+            ['company_id' => '168', 'id_centro_costo' => 201, 'descripcion' => 'Otra empresa', 'id_viejo' => '15'],
+            ['company_id' => '168', 'id_centro_costo' => 202, 'descripcion' => 'Sin agencia', 'id_viejo' => '16'],
+            ['company_id' => '168', 'id_centro_costo' => 203, 'descripcion' => 'Sin terminal', 'id_viejo' => ''],
+        ]);
+        foreach ([200, 201, 202, 203] as $centro) {
+            DB::table('entradas_diario')->insert(['company_id' => '168', 'fecha' => '2026-11-15', 'id_centro_costo' => $centro,
+                'cuenta' => '7001', 'debito' => 9999, 'credito' => 0]);
+        }
+        $cierre = $this->preparar();
+        $this->assertSame(1, $cierre->terminales);
+        $this->assertEquals(1500, $cierre->total);
+        $this->assertSame(['12'], $cierre->detalles()->pluck('terminal')->all());
+    }
+
+    public function test_matching_active_terminal_requires_a_center_from_the_same_company_even_without_expenses(): void
+    {
+        DB::table('agencias')->insert(['terminal' => '77', 'empresa' => 'Grupo Joselito', 'estatus' => 1]);
+        DB::table('centros_de_costo')->insert(['company_id' => '169', 'id_centro_costo' => 777, 'descripcion' => 'Otra empresa', 'id_viejo' => '77']);
+        $cierre = CierreContable::factory()->create();
+        (new CalcularCierreContableJob($cierre->id))->handle(app(CalcularCierreContable::class));
+        $this->assertSame('fallido', $cierre->refresh()->estado);
+        $this->assertStringContainsString('77', $cierre->error);
+        $this->assertStringContainsString('sin cruce', $cierre->error);
+        $this->assertSame(0, $cierre->detalles()->count());
+    }
+
+    public function test_matched_active_terminals_without_expenses_are_included_once_with_their_r20(): void
+    {
+        DB::table('agencias')->insert(['terminal' => '0077', 'empresa' => 'Grupo Joselito', 'estatus' => 1]);
+        DB::table('centros_de_costo')->insert(['company_id' => '168', 'id_centro_costo' => 777, 'descripcion' => 'Sin gasto del mes', 'id_viejo' => '77']);
+        $cierre = $this->preparar();
+        $this->assertSame(2, $cierre->terminales);
+        $this->assertEquals(1600, $cierre->total);
+        $detalle = $cierre->detalles()->where('terminal', '77')->sole();
+        $this->assertEquals(0, $detalle->gasto_fijo);
+        $this->assertEquals(100, $detalle->r20);
     }
 
     public function test_bi_uses_only_published_snapshots_and_reclassification_creates_a_new_revision(): void
@@ -275,21 +349,13 @@ class CierreContableTest extends TestCase
 
     public function test_published_close_feeds_both_the_real_bi_report_and_agency_detail_endpoints(): void
     {
-        Schema::create('agencias', function (Blueprint $table): void {
-            $table->id();
-            foreach (['terminal', 'empresa', 'ruta', 'agencia', 'nombre_agencia'] as $campo) {
-                $table->string($campo)->nullable();
-            }
-            $table->integer('estatus')->default(1);
-            $table->timestamps();
-        });
         foreach (['2026_11_27_121812_create_zona_encargados_tables.php',
             '2026_11_27_145609_create_bi_encargado_precalculos_tables.php',
             '2026_11_27_180431_add_porcentaje_pago_to_bi_encargado_configuraciones.php',
             '2026_10_21_153703_create_bi_horarios_table.php'] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
-        $agencia = \App\Models\Agencia::query()->create(['terminal' => '0012', 'empresa' => 'Grupo Joselito', 'ruta' => 'R1']);
+        $agencia = \App\Models\Agencia::query()->where('empresa', 'Grupo Joselito')->firstOrFail();
         $encargado = \App\Models\ZonaEncargado::factory()->create(['empleado_id' => 1]);
         $encargado->agencias()->attach($agencia);
         \App\Models\BiEncargadoConfiguracion::factory()->create(['id' => 1, 'porcentaje_pago' => 60]);
