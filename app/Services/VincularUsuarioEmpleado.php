@@ -52,17 +52,17 @@ class VincularUsuarioEmpleado
             if ($vinculo->empleado_id !== $empleadoId) {
                 throw ValidationException::withMessages(['empleado_id' => 'La vinculación cambió. Actualice la pantalla antes de continuar.']);
             }
-            $this->registrar($actor, $usuario, $vinculo->empleado, 'desvincular', $motivo);
+            $this->registrar($actor, $usuario, $vinculo->empleado, 'desvincular', $motivo, $vinculo->empleado_id);
             $vinculo->delete();
         });
     }
 
-    private function registrar(User $actor, User $usuario, Empleado $empleado, string $accion, string $motivo): void
+    private function registrar(User $actor, User $usuario, ?Empleado $empleado, string $accion, string $motivo, ?int $empleadoId = null): void
     {
-        UsuarioEmpleadoAuditoria::query()->create(['user_id' => $usuario->id, 'empleado_id' => $empleado->id, 'actor_id' => $actor->id,
+        UsuarioEmpleadoAuditoria::query()->create(['user_id' => $usuario->id, 'empleado_id' => $empleado?->id ?? $empleadoId, 'actor_id' => $actor->id,
             'actor_nombre' => $actor->name,
-            'usuario_nombre' => $usuario->name, 'empleado_nombre' => trim($empleado->nombres.' '.$empleado->apellidos),
-            'empresa' => $empleado->companyid, 'codigo_empleado' => $empleado->empleadoid,
+            'usuario_nombre' => $usuario->name, 'empleado_nombre' => $empleado ? trim($empleado->nombres.' '.$empleado->apellidos) : 'Empleado no disponible (ID '.$empleadoId.')',
+            'empresa' => (string) $empleado?->companyid, 'codigo_empleado' => (string) $empleado?->empleadoid,
             'accion' => $accion, 'motivo' => $motivo, 'created_at' => now()]);
     }
 }

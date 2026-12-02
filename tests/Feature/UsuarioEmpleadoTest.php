@@ -6,12 +6,14 @@ use App\Models\Agencia;
 use App\Models\BiEncargadoUsuario;
 use App\Models\Empleado;
 use App\Models\User;
+use App\Models\UsuarioEmpleado;
 use App\Models\UsuarioEmpleadoAuditoria;
 use App\Models\ZonaEncargado;
 use App\Services\Bi\AccesoIncidencias;
 use Carbon\CarbonImmutable;
 use Database\Seeders\IncidenciasTerminalesSeeder;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
@@ -204,5 +206,75 @@ class UsuarioEmpleadoTest extends TestCase
     {
         $this->actingAs($this->admin)->get(route('usuarios.empleados.index', ['usuario' => $this->cuenta->id]))->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('Usuarios/VincularEmpleado')->where('usuarioInicial', (string) $this->cuenta->id)->has('cuentas', 2));
+    }
+
+    public function test_migration_can_retry_after_mysql_created_the_link_table_but_failed_before_audit_creation(): void
+    {
+        $migration = require database_path('migrations/2026_12_02_124555_create_usuario_empleados_tables.php');
+        $migration->down();
+        Schema::create('usuario_empleados', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('user_id')->unique()->constrained()->cascadeOnDelete();
+            $table->integer('empleado_id')->unique();
+            $table->timestamps();
+        });
+        UsuarioEmpleado::query()->create(['user_id' => $this->cuenta->id, 'empleado_id' => $this->empleado->id]);
+        BiEncargadoUsuario::query()->create(['user_id' => $this->cuenta->id, 'encargado_id' => $this->encargado->id]);
+        $migration->up();
+        $migration->up();
+        $this->assertDatabaseCount('usuario_empleados', 1);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 1);
+        $this->assertSame($this->empleado->id, $this->cuenta->fresh()->empleado->id);
+        $this->assertTrue(collect(Schema::getForeignKeys('usuario_empleados'))->contains(fn (array $llave): bool => $llave['columns'] === ['user_id']));
+        $this->assertFalse(collect(Schema::getForeignKeys('usuario_empleados'))->contains(fn (array $llave): bool => $llave['columns'] === ['empleado_id']));
+    }
+
+    public function test_employee_master_can_be_a_read_only_view_without_a_physical_foreign_key(): void
+    {
+        $migration = require database_path('migrations/2026_12_02_124555_create_usuario_empleados_tables.php');
+        $migration->down();
+        Schema::rename('empleados', 'maestra_empleados');
+        DB::statement('CREATE VIEW empleados AS SELECT * FROM maestra_empleados');
+        $migration->up();
+        $this->actingAs($this->admin)->post(route('usuarios.empleados.store'), $this->datos())->assertRedirect();
+        $this->assertSame($this->empleado->id, $this->cuenta->fresh()->empleado->id);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 1);
+        $this->assertFalse(collect(Schema::getForeignKeys('usuario_empleados'))->contains(fn (array $llave): bool => $llave['columns'] === ['empleado_id']));
+    }
+
+    public function test_retries_do_not_replace_a_confirmed_link_with_an_older_bi_assignment(): void
+    {
+        $otra = Empleado::factory()->create();
+        $this->actingAs($this->admin)->post(route('usuarios.empleados.store'), $this->datos(['empleado_id' => $otra->id]))->assertRedirect();
+        BiEncargadoUsuario::query()->create(['user_id' => $this->cuenta->id, 'encargado_id' => $this->encargado->id]);
+        (require database_path('migrations/2026_12_02_124555_create_usuario_empleados_tables.php'))->up();
+        $this->assertSame($otra->id, $this->cuenta->fresh()->empleado->id);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 1);
+    }
+
+    public function test_followup_migration_removes_only_the_employee_foreign_key_and_preserves_links(): void
+    {
+        $this->actingAs($this->admin)->post(route('usuarios.empleados.store'), $this->datos())->assertRedirect();
+        Schema::table('usuario_empleados', function (Blueprint $table): void {
+            $table->foreign('empleado_id')->references('id')->on('empleados')->cascadeOnDelete();
+        });
+        $migration = require database_path('migrations/2026_12_02_153900_remove_empleado_foreign_key_from_usuario_empleados_table.php');
+        $migration->up();
+        $migration->up();
+        $llaves = collect(Schema::getForeignKeys('usuario_empleados'));
+        $this->assertFalse($llaves->contains(fn (array $llave): bool => $llave['columns'] === ['empleado_id']));
+        $this->assertTrue($llaves->contains(fn (array $llave): bool => $llave['columns'] === ['user_id']));
+        $this->assertDatabaseCount('usuario_empleados', 1);
+        $this->assertDatabaseCount('usuario_empleado_auditorias', 1);
+    }
+
+    public function test_missing_master_employee_denies_terminal_access_and_can_be_unlinked_with_audit(): void
+    {
+        $this->actingAs($this->admin)->post(route('usuarios.empleados.store'), $this->datos())->assertRedirect();
+        $this->empleado->delete();
+        $this->assertNull(app(AccesoIncidencias::class)->encargadoId($this->cuenta));
+        $this->delete(route('usuarios.empleados.destroy'), $this->datos(['motivo' => 'Empleado retirado de la maestra.']))->assertRedirect();
+        $this->assertDatabaseCount('usuario_empleados', 0);
+        $this->assertDatabaseHas('usuario_empleado_auditorias', ['accion' => 'desvincular', 'empleado_id' => $this->empleado->id]);
     }
 }
