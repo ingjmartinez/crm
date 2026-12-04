@@ -837,6 +837,47 @@ JS;
         $this->assertNull($catalogo->resolverDesdeCentroCosto('169', '1'));
     }
 
+    public function test_cuenta_bani_3_usa_atr8_del_centro_general_sin_mezclar_cuentas_de_agencias(): void
+    {
+        foreach ([
+            [2650, '169', '148-05 - Ng Ruta Bani 3', 'Ruta Bani 03', null, null, '100130015'],
+            [1529, '169', '148-05 - Ng Ruta Bani 3', 'Peguero-86 Ltk', '051125', '56-Peguero', '100130009'],
+            [3067, '169', '148-05 - Ng Ruta Bani 3', 'Mayra 140', '05502486', '120-Mayra', '100130020'],
+            [4000, '168', '148-05 - Gj Ruta Romana', 'Grupo: Romana', null, '65-Consorcio', '100139999'],
+        ] as [$id, $empresa, $grupo, $descripcion, $terminal, $socio, $cuenta]) {
+            \App\Models\CentroDeCosto::query()->create(['id_centro_costo' => $id, 'company_id' => $empresa,
+                'id_grupo' => $grupo, 'descripcion' => $descripcion, 'id_viejo' => $terminal, 'id_sub_grupo' => $socio,
+                'atributos' => ['Atr8' => $cuenta], 'inactivo' => false, 'ocultar' => false]);
+        }
+        DB::table('distribucion_gasto_ruta_mapeos')->insert([
+            'ruta_key' => '05 - NG RUTA BANI 3', 'ruta_nombre' => '05 - NG RUTA BANI 3',
+            'company_id' => '169', 'id_grupo' => '148', 'nombre_grupo' => '05 - Ng Ruta Bani 3',
+            'id_sub_grupo' => '56', 'nombre_socio' => 'Peguero', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $grupo = $this->get(route('operaciones.distribucion-gastos-ruta'))->assertOk()->viewData('mapeosAgrupados')->first();
+        $this->assertSame('100130015', $grupo['cuentas_credito'][0]['cuenta_codigo']);
+        $this->assertSame([2650], $grupo['centros_costo_ruta']);
+        DB::table('movimientos_rutas_v2_depositos')->insert([
+            'fecha' => '2026-10-08', 'ruta_key' => '05 - NG RUTA BANI 3', 'ruta' => '05 - NG RUTA BANI 3',
+            'banco' => 'Santa Cruz', 'cuenta_banco' => '100210001', 'empresa_id' => '169', 'monto' => 100, 'estado' => 'aplicado',
+        ]);
+        $depositos = $this->getJson(route('operaciones.distribucion-gastos-ruta.data', [
+            'fecha_ini' => '2026-10-08', 'fecha_fin' => '2026-10-08', 'empresa' => 'todas',
+        ]))->assertOk()->json('depositos_ruta');
+        $this->assertSame('100130015', $depositos[1]['cuenta']);
+        $this->assertSame(100.0, (float) $depositos[1]['credito']);
+        $centro = \App\Models\CentroDeCosto::query()->where('company_id', '169')->where('id_centro_costo', 2650)->firstOrFail();
+        $centro->update(['atributos' => []]);
+        $sinCuenta = $this->get(route('operaciones.distribucion-gastos-ruta'))->assertOk()->viewData('mapeosAgrupados')->first();
+        $this->assertNull($sinCuenta['cuentas_credito'][0]['cuenta_codigo']);
+        $centro->update(['atributos' => ['Atr8' => '100130015']]);
+        \App\Models\CentroDeCosto::query()->create(['id_centro_costo' => 2651, 'company_id' => '169',
+            'id_grupo' => '148-05 - Ng Ruta Bani 3', 'descripcion' => 'Segundo centro general',
+            'id_viejo' => null, 'id_sub_grupo' => null, 'atributos' => ['Atr8' => '100130099']]);
+        $ambiguo = $this->get(route('operaciones.distribucion-gastos-ruta'))->assertOk()->viewData('mapeosAgrupados')->first();
+        $this->assertNull($ambiguo['cuentas_credito'][0]['cuenta_codigo']);
+    }
+
     public function test_cuenta_ruta_prioriza_el_grupo_y_deja_pendientes_grupos_sin_cuenta_o_con_conflicto(): void
     {
         foreach ([

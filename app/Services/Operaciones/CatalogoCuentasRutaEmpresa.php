@@ -27,10 +27,13 @@ class CatalogoCuentasRutaEmpresa
             $cuentasPorRuta = CentroDeCosto::query()
                 ->where('inactivo', false)
                 ->where('ocultar', false)
-                ->get(['company_id', 'id_grupo', 'descripcion', 'atributos'])
+                ->get(['company_id', 'id_grupo', 'descripcion', 'atributos', 'id_viejo', 'id_sub_grupo', 'inactivo', 'ocultar'])
                 ->groupBy(fn (CentroDeCosto $centro): string => substr(trim((string) $centro->company_id), 0, 3).'|'.CentroCostoCuentaRuta::claveRuta($centro->id_grupo))
                 ->map(function (Collection $centros): array {
                     $grupos = $centros->filter(fn (CentroDeCosto $centro): bool => str_starts_with(mb_strtoupper(ltrim((string) $centro->descripcion)), 'GRUPO:'));
+                    if ($grupos->isEmpty()) {
+                        $grupos = $centros->filter(fn (CentroDeCosto $centro): bool => $centro->esCentroGeneralRuta());
+                    }
 
                     return ($grupos->isNotEmpty() ? $grupos : $centros)
                         ->map(function (CentroDeCosto $centro): string {
