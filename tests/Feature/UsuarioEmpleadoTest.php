@@ -16,6 +16,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -369,5 +370,17 @@ class UsuarioEmpleadoTest extends TestCase
             ->where('reporte.dias.2.conIncidencia', 1));
         $this->actingAs($this->admin)->patchJson($url, $this->seleccionUsuario(null, $nuevaCuenta->id))->assertOk();
         $this->assertNull(app(\App\Services\Bi\AgenciaTerminalCatalogo::class)->encargadosHoy([])[0]['usuarioSistema']);
+    }
+
+    public function test_row_save_creates_its_required_reporting_permissions_when_the_seeder_has_not_run(): void
+    {
+        Permission::query()->whereIn('name', ['bi.incidencias.view', 'bi.incidencias.report'])->get()->each->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->actingAs($this->admin)->patchJson(route('zona-encargados.usuario', $this->encargado), $this->seleccionUsuario($this->cuenta->id))
+            ->assertOk()->assertJsonPath('user_id', $this->cuenta->id);
+        $this->assertDatabaseHas('usuario_empleados', ['user_id' => $this->cuenta->id, 'empleado_id' => $this->empleado->id]);
+        $this->assertTrue($this->cuenta->fresh()->can('bi.incidencias.view'));
+        $this->assertTrue($this->cuenta->fresh()->can('bi.incidencias.report'));
+        $this->assertFalse($this->cuenta->fresh()->can('bi.incidencias.manage'));
     }
 }

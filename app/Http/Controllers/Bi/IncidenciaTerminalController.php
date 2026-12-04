@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Bi;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Bi\ActualizarIncidenciaTerminalRequest;
 use App\Http\Requests\Bi\ConsultarIncidenciasTerminalRequest;
+use App\Http\Requests\Bi\ExportarIncidenciasEncargadoRequest;
 use App\Http\Requests\Bi\GuardarIncidenciaTerminalRequest;
 use App\Models\BiEncargadoSeguimientoDia;
 use App\Models\IncidenciaTerminal;
@@ -12,7 +13,9 @@ use App\Models\ZonaEncargado;
 use App\Services\Bi\AccesoIncidencias;
 use App\Services\Bi\GestionIncidencias;
 use App\Services\Bi\LecturaEncargadosHoy;
+use App\Services\Bi\ReporteIncidenciasEncargado;
 use App\Services\Bi\SeguimientoSemanalEncargados;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -76,8 +79,19 @@ class IncidenciaTerminalController extends Controller
             'motivos' => IncidenciaTerminal::MOTIVOS, 'estados' => IncidenciaTerminal::ESTADOS,
             'permisos' => ['reportar' => $usuario->can('bi.incidencias.report'), 'gestionar' => $usuario->can('bi.incidencias.manage'), 'vincular' => $puedeVincular],
             'indiceUrl' => route('bi.incidencias.index', [], false), 'crearUrl' => route('bi.incidencias.store', [], false),
+            'pdfUrl' => route('bi.incidencias.pdf', [], false),
             'vincularUrl' => route('zona-encargados.index', [], false), 'biUrl' => app(\App\ViewPermissionCatalog::class)->allowsPath($usuario, '/bi') ? route('bi.index', [], false) : null,
         ]);
+    }
+
+    public function pdf(ExportarIncidenciasEncargadoRequest $request, ReporteIncidenciasEncargado $reporte): \Illuminate\Http\Response
+    {
+        $filtros = $request->validated();
+        $semana = CarbonImmutable::parse($filtros['semana'] ?? today()->toDateString())->startOfWeek();
+        $datos = $reporte->consultar($request->user(), (int) $filtros['encargado_id'], $semana);
+
+        return Pdf::loadView('bi.incidencias-encargado-pdf', $datos)->setPaper('a4', 'landscape')
+            ->download('incidencias-encargado-'.$filtros['encargado_id'].'-'.$semana->toDateString().'.pdf');
     }
 
     public function store(GuardarIncidenciaTerminalRequest $request, GestionIncidencias $gestion): RedirectResponse

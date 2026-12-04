@@ -8,6 +8,7 @@ use App\Models\UsuarioEmpleado;
 use App\Models\UsuarioEmpleadoAuditoria;
 use App\Models\ZonaEncargado;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Permission;
 
 class VincularUsuarioEmpleado
 {
@@ -57,7 +58,10 @@ class VincularUsuarioEmpleado
                 $this->registrar($actor, $usuario, $empleado, 'vincular', 'Vinculación confirmada por el superadministrador.');
             }
             if ($habilitarIncidencias) {
-                $usuario->givePermissionTo(['bi.incidencias.view', 'bi.incidencias.report']);
+                $usuario->givePermissionTo([
+                    Permission::findOrCreate('bi.incidencias.view', 'web'),
+                    Permission::findOrCreate('bi.incidencias.report', 'web'),
+                ]);
             }
 
             return $vinculo;

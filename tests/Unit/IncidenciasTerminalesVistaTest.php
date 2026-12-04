@@ -68,11 +68,17 @@ encargados:[{id:1,nombre:'Ana'}],terminales:[{id:1,terminal:'0012',nombre:'Centr
 reporte:{inicio:'2026-11-30',fin:'2026-12-02',dias:[{fecha:'2026-12-02',parcial:true,ventas:100,ventasAnterior:80,terminales:2,sinVentas:1,conIncidencia:1,sinJustificar:0,nuevas:1,afectaron:1,enAtencion:1,resueltas:0,horasResolucion:null}],variacionVentas:25,totalVentas:100,nuevas:1,resueltas:0,abiertas:1},
 filtros:{terminal:'12',semana:'2026-11-30'},motivos:{sin_internet:'Sin internet'},estados:{reportada:'Reportada'},permisos:{reportar:true,gestionar:false,vincular:false},cuentas:[],vinculos:[],indiceUrl:'/bi/incidencias'};
 const form=datos=>({...datos,errors:{},isDirty:false,processing:false});
-const view=new Function('computed','ref','watch','onMounted','onUnmounted','defineProps','useForm','router',script+'\nreturn {filtros,reporteEnEdicion,seguimiento,moneda,fecha,variante,maxVenta,maxCeros,filtrar,abrir,actualizar};')(computed,ref,()=>{},()=>{},()=>{},()=>props,form,{});
+props.pdfUrl='/bi/incidencias/reporte-pdf';
+const view=new Function('computed','ref','watch','onMounted','onUnmounted','defineProps','useForm','router',script+'\nreturn {filtros,reporteEnEdicion,seguimiento,moneda,fecha,variante,maxVenta,maxCeros,descargaPdf,filtrar,abrir,actualizar};')(computed,ref,()=>{},()=>{},()=>{},()=>props,form,{});
+assert.ok(view.descargaPdf.value.includes('encargado_id=1'));
+view.filtros.value.semana='2026-11-23';
+assert.ok(view.descargaPdf.value.includes('semana=2026-11-30'));
 const render=async()=>{const app=createSSRApp({template,setup:()=>({...view,...props})});app.component('Head',{template:'<span/>'});app.component('Link',{template:'<a><slot/></a>'});app.component('UiBadge',{template:'<span><slot/></span>'});app.component('ReporteIncidenciaRapida',{template:'<button>Reportar incidencia</button>'});return renderToString(app);};
 const html=await render();
 assert.ok(html.includes('Evolución semanal'));
 assert.ok(html.includes('Mis incidencias'));
+assert.ok(html.includes('Descargar PDF del encargado'));
+assert.ok(!html.includes('De lunes a domingo'));
 assert.ok(html.includes('Informar solución a Monitoreo'));
 assert.ok(!html.includes('Confirmar resolución'));
 assert.ok(!html.includes('Encargados y usuarios'));

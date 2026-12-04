@@ -24,8 +24,18 @@ export async function guardarUsuarioEncargado(select) {
         });
         const datos = await respuesta.json().catch(() => ({}));
         if (!respuesta.ok) {
+            const mensajes = {
+                401: 'La sesión venció. Recargue la pantalla.',
+                403: 'No tiene permiso para vincular cuentas.',
+                404: 'No se encontró el encargado o la ruta de guardado. Recargue la pantalla.',
+                405: 'La ruta de guardado no está actualizada en el servidor.',
+                419: 'La sesión venció. Recargue la pantalla.',
+            };
             throw new Error(Object.values(datos.errors || {}).flat().join(' ')
-                || (respuesta.status === 419 ? 'La sesión venció. Recargue la pantalla.' : 'No se pudo guardar la cuenta. Intente nuevamente.'));
+                || mensajes[respuesta.status] || 'No se pudo guardar la cuenta (HTTP ' + respuesta.status + '). Revise el registro del servidor.');
+        }
+        if (!Object.prototype.hasOwnProperty.call(datos, 'user_id')) {
+            throw new Error('No se recibió confirmación del guardado. Recargue la pantalla y verifique la cuenta.');
         }
         const guardado = datos.user_id == null ? '' : String(datos.user_id);
         select.value = guardado;

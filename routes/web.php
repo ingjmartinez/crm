@@ -156,6 +156,7 @@ Route::middleware(['auth', 'force.password.change', 'role:superadmin', \App\Http
 Route::middleware(['auth', 'force.password.change', 'can:bi.incidencias.view', \App\Http\Middleware\HandleV2InertiaRequests::class])
     ->prefix('bi/incidencias')->name('bi.incidencias.')->group(function (): void {
         Route::get('/', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'index'])->name('index');
+        Route::get('/reporte-pdf', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'pdf'])->name('pdf');
         Route::post('/', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'store'])->name('store');
         Route::post('/vincular', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'vincular'])->name('vincular');
         Route::patch('/{incidencia}', [\App\Http\Controllers\Bi\IncidenciaTerminalController::class, 'update'])->name('update');

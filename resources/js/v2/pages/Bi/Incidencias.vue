@@ -5,7 +5,7 @@ import ReporteIncidenciaRapida from '../../Components/ReporteIncidenciaRapida.vu
 
 const props = defineProps({ incidencias: Object, seleccionado: Object, encargados: Array, terminales: Array, reporte: Object,
     filtros: Object, motivos: Object, estados: Object, permisos: Object,
-    indiceUrl: String, crearUrl: String, vincularUrl: String, biUrl: String, abrirReporte: Boolean });
+    indiceUrl: String, crearUrl: String, vincularUrl: String, biUrl: String, abrirReporte: Boolean, pdfUrl: String });
 const filtros = ref({ ...props.filtros });
 const reporteEnEdicion = ref(false);
 const seguimiento = useForm({ estado: 'comentario', nota: '' });
@@ -15,6 +15,10 @@ const fecha = valor => valor ? new Date(valor).toLocaleString('es-DO') : '—';
 const variante = estado => ({reportada:'warning', en_atencion:'info', requiere_informacion:'danger', solucion_reportada:'primary', resuelta:'success', rechazada:'secondary'}[estado]);
 const maxVenta = computed(() => Math.max(1, ...props.reporte.dias.map(dia => dia.ventas ?? 0), ...props.reporte.dias.map(dia => dia.ventasAnterior ?? 0)));
 const maxCeros = computed(() => Math.max(1, ...props.reporte.dias.map(dia => dia.sinVentas ?? 0)));
+const descargaPdf = computed(() => {
+    const encargado = props.filtros.encargado_id || (props.encargados.length === 1 ? props.encargados[0].id : null);
+    return encargado && props.pdfUrl ? props.pdfUrl + '?' + new URLSearchParams({encargado_id: encargado, semana: props.filtros.semana}) : null;
+});
 function filtrar() { router.get(props.indiceUrl, filtros.value, {preserveState:true, preserveScroll:true}); }
 function abrir(caso) { router.get(props.indiceUrl, {...filtros.value, caso:caso.id}, {preserveState:true,preserveScroll:true}); }
 function actualizar() { seguimiento.patch(props.seleccionado.actualizarUrl, {preserveScroll:true,onSuccess:()=>seguimiento.reset()}); }
@@ -42,7 +46,7 @@ onUnmounted(() => window.clearInterval(temporizador));
     <details class="card inc-filtros" :open="permisos.gestionar"><summary class="card-header">Filtrar incidencias y semana</summary>
     <form class="card-body" @submit.prevent="filtrar">
         <div class="row g-3 align-items-end">
-            <div class="col-lg-3"><label for="inc-semana" class="form-label">Semana de referencia</label><input id="inc-semana" v-model="filtros.semana" type="date" class="form-control" required><small class="text-muted">De lunes a domingo</small></div>
+            <div class="col-lg-3"><label for="inc-semana" class="form-label">Semana de referencia</label><input id="inc-semana" v-model="filtros.semana" type="date" class="form-control" required></div>
             <div class="col-lg-3"><label for="inc-encargado" class="form-label">Encargado</label><select id="inc-encargado" v-model="filtros.encargado_id" class="form-select"><option value="">Todos los disponibles</option><option v-for="encargado in encargados" :key="encargado.id" :value="encargado.id">{{ encargado.nombre }}</option></select></div>
             <div class="col-lg-2"><label for="inc-estado" class="form-label">Estado</label><select id="inc-estado" v-model="filtros.estado" class="form-select"><option value="abiertas">Todas las abiertas</option><option value="todas">Todas en la semana</option><option v-for="(nombre,estado) in estados" :key="estado" :value="estado">{{ nombre }}</option></select></div>
             <div class="col-lg-2"><label for="inc-terminal" class="form-label">Terminal</label><input id="inc-terminal" v-model="filtros.terminal" type="search" class="form-control"></div>
@@ -51,6 +55,11 @@ onUnmounted(() => window.clearInterval(temporizador));
     </form>
     </details>
     <div v-if="!encargados.length" class="alert alert-warning">Su cuenta todavía no tiene un encargado vinculado. Solicite la vinculación al superadministrador.</div>
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
+        <a v-if="descargaPdf" :href="descargaPdf" class="btn btn-outline-primary">Descargar PDF del encargado</a>
+        <span v-else class="text-muted small">Seleccione un encargado y pulse Consultar para descargar su PDF.</span>
+        <small v-if="descargaPdf" class="text-muted">Semana consultada completa, con todos los estados de incidencias.</small>
+    </div>
     <details class="inc-resumen" :open="permisos.gestionar"><summary class="card card-body mb-3">Ver reporte semanal</summary>
     <div class="row g-3 mb-4">
         <div class="col-md-3"><div class="card card-body h-100"><span class="text-muted">Ventas registradas · Semana</span><strong class="fs-4">{{ moneda(reporte.totalVentas) }}</strong><small>{{ reporte.inicio }} al {{ reporte.fin }}</small></div></div>

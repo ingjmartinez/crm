@@ -314,6 +314,81 @@ class IncidenciasTerminalesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('reporte.dias.2.ventas', 100)->has('terminales', 0)->where('encargados.0.id', $id));
     }
 
+    public function test_pdf_contains_all_weekly_cases_and_only_latest_daily_sales_with_missing_days_preserved(): void
+    {
+        $caso = $this->crear();
+        $this->lectura(10, 100);
+        app(SeguimientoSemanalEncargados::class)->capturar();
+        $this->lectura(12, 0);
+        app(SeguimientoSemanalEncargados::class)->capturar();
+        for ($i = 0; $i < 26; $i++) {
+            IncidenciaTerminal::query()->create([
+                ...$caso->getAttributes(), 'id' => 100 + $i, 'abierta' => null, 'estado' => 'resuelta',
+                'cerrada_en' => now(), 'observacion' => 'Caso histórico '.$i,
+            ]);
+        }
+        $datos = app(\App\Services\Bi\ReporteIncidenciasEncargado::class)->consultar($this->encargado, $this->zona->id, CarbonImmutable::today());
+        $this->assertCount(27, $datos['casos']);
+        $this->assertEquals(0, $datos['ventasCapturadas']);
+        $this->assertSame(1, $datos['agencias'][1]['dias']);
+        $this->assertCount(1, $datos['ceros']);
+        $this->assertTrue($datos['ceros'][0]['casos']->contains('id', $caso->id));
+        $this->assertNull($datos['resumen']['dias'][0]['ventas']);
+        $this->assertTrue($datos['resumen']['dias'][2]['parcial']);
+        $html = view('bi.incidencias-encargado-pdf', $datos)->render();
+        $this->assertStringContainsString('Caso histórico 25', $html);
+        $this->assertStringContainsString('Sin captura', $html);
+        $response = $this->actingAs($this->encargado)->get(route('bi.incidencias.pdf', ['encargado_id' => $this->zona->id, 'semana' => '2026-11-30', 'estado' => 'reportada']));
+        $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $response->getContent());
+        $this->assertStringContainsString('attachment;', $response->headers->get('Content-Disposition'));
+        \Illuminate\Support\Facades\File::ensureDirectoryExists(storage_path('framework/testing'));
+        file_put_contents(storage_path('framework/testing/incidencias-encargado-review.pdf'), $response->getContent());
+    }
+
+    public function test_pdf_requires_an_authorized_manager_and_valid_week_and_supports_historical_managers(): void
+    {
+        $this->actingAs($this->encargado)->getJson(route('bi.incidencias.pdf'))->assertUnprocessable()->assertJsonValidationErrors('encargado_id');
+        $this->getJson(route('bi.incidencias.pdf', ['encargado_id' => $this->zona->id, 'semana' => '2027-01-01']))->assertUnprocessable();
+        $otro = ZonaEncargado::factory()->create(['empleado_id' => 2]);
+        $this->get(route('bi.incidencias.pdf', ['encargado_id' => $otro->id]))->assertForbidden();
+        $this->lectura(12, 100);
+        app(SeguimientoSemanalEncargados::class)->capturar();
+        $id = $this->zona->id;
+        $this->zona->delete();
+        $this->get(route('bi.incidencias.pdf', ['encargado_id' => $id]))->assertForbidden();
+        $this->actingAs($this->monitor)->get(route('bi.incidencias.pdf', ['encargado_id' => $id]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $sinPermiso = User::factory()->create(['must_change_password' => false]);
+        $this->actingAs($sinPermiso)->get(route('bi.incidencias.pdf', ['encargado_id' => $otro->id]))->assertForbidden();
+    }
+
+    public function test_pdf_without_snapshots_does_not_claim_that_agencies_have_zero_sales(): void
+    {
+        $datos = app(\App\Services\Bi\ReporteIncidenciasEncargado::class)->consultar($this->encargado, $this->zona->id, CarbonImmutable::today());
+        $this->assertEmpty($datos['ceros']);
+        $this->assertEmpty($datos['agencias']);
+        $this->assertNull($datos['resumen']['totalVentas']);
+        $this->assertStringContainsString('Sin capturas para evaluar agencias sin ventas.', view('bi.incidencias-encargado-pdf', $datos)->render());
+    }
+
+    public function test_pdf_preserves_daily_assignments_and_sums_the_latest_capture_per_day(): void
+    {
+        foreach ([['2026-11-30', 10, 50], ['2026-11-30', 22, 200], ['2026-12-01', 22, 300]] as [$fecha, $hora, $venta]) {
+            BiEncargadoSeguimientoDia::query()->create(['fecha' => $fecha, 'hora' => $hora, 'encargado_id' => $this->zona->id,
+                'encargado_nombre' => 'Encargado histórico', 'terminales' => [['id' => 1, 'terminal' => '0012', 'nombre' => 'Nombre histórico', 'venta' => $venta]],
+                'ventas' => $venta, 'sin_ventas' => 0, 'capturado_en' => $fecha.' '.$hora.':00:00']);
+        }
+        $this->zona->agencias()->detach();
+        $datos = app(\App\Services\Bi\ReporteIncidenciasEncargado::class)->consultar($this->encargado, $this->zona->id, CarbonImmutable::today());
+        $this->assertEquals(500, $datos['ventasCapturadas']);
+        $this->assertEquals(500, $datos['agencias'][1]['ventas']);
+        $this->assertSame(2, $datos['agencias'][1]['dias']);
+        $this->assertSame('Nombre histórico', $datos['agencias'][1]['nombre']);
+        $this->assertEmpty($datos['ceros']);
+        $this->assertFalse($datos['resumen']['dias'][0]['incompleta']);
+        $this->assertNull($datos['resumen']['dias'][2]['ventas']);
+    }
+
     public function test_new_migration_is_reversible_and_permission_seeding_is_repeatable(): void
     {
         $this->seed(IncidenciasTerminalesSeeder::class);
