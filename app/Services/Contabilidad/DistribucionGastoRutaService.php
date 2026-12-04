@@ -11,7 +11,6 @@ use App\Models\MovimientoRutaV2Gasto;
 use App\Models\MovimientoRutaV2Transaccion;
 use App\Models\Ruta;
 use App\Services\Operaciones\CatalogoCuentasRutaEmpresa;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -191,14 +190,8 @@ class DistribucionGastoRutaService
         $centrosPorGrupo = CentroDeCosto::query()
             ->where('inactivo', false)
             ->where('ocultar', false)
-            ->where(function (Builder $query): void {
-                $query->where('descripcion', 'like', 'Grupo:%')
-                    ->orWhere(function (Builder $query): void {
-                        $query->where('descripcion', 'like', 'Grupo %')
-                            ->where(fn (Builder $query): Builder => $query->whereNull('id_viejo')->orWhereRaw("TRIM(id_viejo) = ''"));
-                    });
-            })
-            ->get(['id_centro_costo', 'company_id', 'id_grupo'])
+            ->get(['id_centro_costo', 'company_id', 'id_grupo', 'descripcion', 'id_viejo', 'id_sub_grupo', 'inactivo', 'ocultar'])
+            ->filter(fn (CentroDeCosto $centro): bool => $centro->esCentroGeneralRuta())
             ->groupBy(fn (CentroDeCosto $centro): string => $this->codigoCampo($centro->company_id).'|'.$this->codigoCampo($centro->id_grupo));
 
         return $mapeos->mapWithKeys(function (DistribucionGastoRutaMapeo $mapeo) use ($centrosPorGrupo): array {

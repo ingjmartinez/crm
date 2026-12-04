@@ -113,6 +113,46 @@ class CentroCostoRutaFilterTest extends TestCase
         }
     }
 
+    public function test_api_recognizes_bani_route_center_without_grupo_prefix_and_keeps_company_and_agency_boundaries(): void
+    {
+        $this->crearTablaCentros();
+        try {
+            foreach ([
+                ['169', 2650, '148-05 - Ng Ruta Bani 3', 'Administración Baní', null, null, false, false],
+                ['169', 326, '148-05 - Ng Ruta Bani 3', 'Duverge-36 Ltk', '050121', '103-Negosur', false, false],
+                ['169', 7001, '148-05 - Ng Ruta Bani 3', 'Grupo: Agencia', '1234', null, false, false],
+                ['169', 7002, '148-05 - Ng Ruta Bani 3', 'Grupo: Socio', null, '103-Negosur', false, false],
+                ['169', 7003, '148-05 - Ng Ruta Bani 3', 'Ruta Inactiva', null, null, true, false],
+                ['169', 7004, '148-05 - Ng Ruta Bani 3', 'Ruta Oculta', null, null, false, true],
+                ['168', 7005, '148-Otra empresa', 'Ruta Bani 03', null, null, false, false],
+                ['168', 4059, '153-05 - Gj Ruta Cibao', 'Grupo Cibao (waner)', null, null, false, false],
+            ] as [$empresa, $id, $ruta, $descripcion, $terminal, $socio, $inactivo, $oculto]) {
+                CentroDeCosto::query()->create(['company_id' => $empresa, 'id_centro_costo' => $id, 'id_grupo' => $ruta,
+                    'descripcion' => $descripcion, 'id_viejo' => $terminal, 'id_sub_grupo' => $socio, 'inactivo' => $inactivo, 'ocultar' => $oculto]);
+            }
+            $registros = collect($this->withoutMiddleware()->getJson('/api-centros-costo?empresa=todas')->assertOk()->json());
+            $this->assertSame([2650], $registros->firstWhere('IdCentroCosto', 326)['CentrosCostoRuta']);
+            $this->assertSame([2650], $registros->firstWhere('IdCentroCosto', 2650)['CentrosCostoRuta']);
+            $this->assertSame([7005], $registros->firstWhere('IdCentroCosto', 7005)['CentrosCostoRuta']);
+            $this->assertSame([4059], $registros->firstWhere('IdCentroCosto', 4059)['CentrosCostoRuta']);
+        } finally {
+            Schema::dropIfExists('centro_costo_cuenta_rutas');
+            Schema::dropIfExists('centros_de_costo');
+        }
+    }
+
+    public function test_route_center_identification_uses_numeric_route_id_and_structure_instead_of_description(): void
+    {
+        $datos = ['id_grupo' => '148-05 - Ng Ruta Bani 3', 'descripcion' => 'Administración',
+            'id_viejo' => null, 'id_sub_grupo' => null, 'inactivo' => false, 'ocultar' => false];
+        $this->assertTrue((new CentroDeCosto($datos))->esCentroGeneralRuta());
+        $this->assertTrue((new CentroDeCosto([...$datos, 'id_grupo' => '148-Nombre modificado']))->esCentroGeneralRuta());
+        foreach ([['id_grupo' => null], ['id_grupo' => 'Sin ruta'], ['id_grupo' => '0-Sin ruta'],
+            ['id_viejo' => '123'], ['id_sub_grupo' => '103-Socio'], ['inactivo' => true], ['ocultar' => true]] as $cambio) {
+            $this->assertFalse((new CentroDeCosto([...$datos, 'descripcion' => 'Grupo: Ruta Bani 03', ...$cambio]))->esCentroGeneralRuta());
+        }
+    }
+
     public function test_centers_without_explicit_associations_do_not_guess_accounts(): void
     {
         $this->crearTablaCentros();
@@ -176,6 +216,7 @@ class CentroCostoRutaFilterTest extends TestCase
             $table->string('company_id');
             $table->integer('id_centro_costo');
             $table->string('id_grupo')->nullable();
+            $table->string('id_sub_grupo')->nullable();
             $table->string('cuenta')->nullable();
             $table->string('descripcion')->nullable();
             $table->string('id_viejo')->nullable();

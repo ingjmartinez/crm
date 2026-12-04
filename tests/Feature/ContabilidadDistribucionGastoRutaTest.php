@@ -523,8 +523,8 @@ JS;
         DB::table('centros_de_costo')->insert([
             [
                 'id_centro_costo' => 1101, 'company_id' => '168-Consorcio Joselito Srl',
-                'id_grupo' => '68-05 - Gj Ruta 02 - Distrito', 'id_sub_grupo' => '65-Consorcio De Bancas Joselito',
-                'id_viejo' => '001101', 'descripcion' => 'Grupo: Ruta Distrito 2 Euris',
+                'id_grupo' => '68-05 - Gj Ruta 02 - Distrito', 'id_sub_grupo' => null,
+                'id_viejo' => null, 'descripcion' => 'Grupo: Ruta Distrito 2 Euris',
                 'inactivo' => false, 'ocultar' => false,
             ],
             [
@@ -580,6 +580,21 @@ JS;
         $this->assertSame([4059], $cibao['centros_costo_ruta']);
         $this->assertSame([4059], $cibao['socios'][0]['centros_costo_ruta']);
         $this->assertSame([5182], $charles['centros_costo_ruta']);
+    }
+
+    public function test_distribucion_reconoce_ruta_bani_03_de_empresa_169(): void
+    {
+        DB::table('distribucion_gasto_ruta_mapeos')->insert([
+            'ruta_key' => 'NG RUTA BANI 3', 'ruta_nombre' => '05 - Ng Ruta Bani 3', 'company_id' => '169',
+            'id_grupo' => '148', 'nombre_grupo' => 'Ng Ruta Bani 3', 'id_sub_grupo' => '103',
+            'nombre_socio' => 'Negosur', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('centros_de_costo')->insert(['id_centro_costo' => 2650, 'company_id' => '169',
+            'id_grupo' => '148-05 - Ng Ruta Bani 3', 'descripcion' => 'Ruta Bani 03', 'id_viejo' => null,
+            'id_sub_grupo' => null, 'inactivo' => false, 'ocultar' => false]);
+        $grupo = $this->get(route('operaciones.distribucion-gastos-ruta'))->assertOk()->viewData('mapeosAgrupados')->first();
+        $this->assertSame([2650], $grupo['centros_costo_ruta']);
+        $this->assertSame([2650], $grupo['socios'][0]['centros_costo_ruta']);
     }
 
     public function test_apertura_no_asigna_cuentas_por_nombre_si_no_fueron_configuradas(): void

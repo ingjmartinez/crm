@@ -64,6 +64,18 @@ class CentroDeCosto extends Model
         return ! $this->inactivo;
     }
 
+    public function esCentroGeneralRuta(): bool
+    {
+        if ($this->inactivo || $this->ocultar) {
+            return false;
+        }
+        $rutaId = CentroCostoCuentaRuta::claveRuta($this->id_grupo);
+
+        return ctype_digit($rutaId) && (int) $rutaId > 0
+            && trim((string) $this->id_viejo) === ''
+            && trim((string) $this->id_sub_grupo) === '';
+    }
+
     public function scopeEmpresa(Builder $query, ?string $empresa): Builder
     {
         $empresa = trim((string) $empresa);

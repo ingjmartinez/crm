@@ -130,8 +130,7 @@ class Api extends Controller
             ->orderBy('id_centro_costo')
             ->get();
         $centrosPorRuta = $registros
-            ->filter(fn (CentroDeCosto $centro): bool => ! $centro->inactivo && ! $centro->ocultar
-                && str_starts_with(mb_strtoupper(ltrim((string) $centro->descripcion)), 'GRUPO:'))
+            ->filter(fn (CentroDeCosto $centro): bool => $centro->esCentroGeneralRuta())
             ->groupBy(fn (CentroDeCosto $centro): string => $this->extractCompanyId($centro->company_id).'|'.CentroCostoCuentaRuta::claveRuta($centro->id_grupo))
             ->map(fn ($grupo): array => $grupo->pluck('id_centro_costo')->unique()->sort()->values()->all());
         $centros = $registros
