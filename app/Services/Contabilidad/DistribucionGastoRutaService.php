@@ -11,6 +11,7 @@ use App\Models\MovimientoRutaV2Gasto;
 use App\Models\MovimientoRutaV2Transaccion;
 use App\Models\Ruta;
 use App\Services\Operaciones\CatalogoCuentasRutaEmpresa;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -190,7 +191,13 @@ class DistribucionGastoRutaService
         $centrosPorGrupo = CentroDeCosto::query()
             ->where('inactivo', false)
             ->where('ocultar', false)
-            ->where('descripcion', 'like', 'Grupo:%')
+            ->where(function (Builder $query): void {
+                $query->where('descripcion', 'like', 'Grupo:%')
+                    ->orWhere(function (Builder $query): void {
+                        $query->where('descripcion', 'like', 'Grupo %')
+                            ->where(fn (Builder $query): Builder => $query->whereNull('id_viejo')->orWhereRaw("TRIM(id_viejo) = ''"));
+                    });
+            })
             ->get(['id_centro_costo', 'company_id', 'id_grupo'])
             ->groupBy(fn (CentroDeCosto $centro): string => $this->codigoCampo($centro->company_id).'|'.$this->codigoCampo($centro->id_grupo));
 

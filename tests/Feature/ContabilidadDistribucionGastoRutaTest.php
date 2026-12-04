@@ -552,6 +552,36 @@ JS;
         $response->assertDontSee('form-centro-costo-ruta', false)->assertDontSee('Guardar centro');
     }
 
+    public function test_muestra_centro_de_ruta_cibao_sin_dos_puntos_y_conserva_charles_y_el_aislamiento_por_empresa(): void
+    {
+        foreach (['153' => 'Cibao', '164' => 'Charles'] as $grupo => $nombre) {
+            DB::table('distribucion_gasto_ruta_mapeos')->insert([
+                'ruta_key' => 'RUTA '.strtoupper($nombre), 'ruta_nombre' => 'Ruta '.$nombre, 'company_id' => '168',
+                'id_grupo' => (string) $grupo, 'nombre_grupo' => $nombre, 'id_sub_grupo' => '65',
+                'nombre_socio' => 'Consorcio De Bancas Joselito', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        foreach ([
+            [4059, '168', '153-05 - Gj Ruta Cibao', 'Grupo Cibao (waner)', null, false, false],
+            [5182, '168', '164-05 - Gj Ruta Charles', 'Grupo: Ruta Charles', null, false, false],
+            [6001, '169', '153-05 - Gj Ruta Cibao', 'Grupo Cibao otra empresa', null, false, false],
+            [6002, '168', '153-05 - Gj Ruta Cibao', 'Grupo Cibao inactivo', null, true, false],
+            [6003, '168', '153-05 - Gj Ruta Cibao', 'Grupo Cibao oculto', null, false, true],
+            [6004, '168', '153-05 - Gj Ruta Cibao', 'Grupo Cibao agencia', '12345', false, false],
+            [6005, '168', '155-Otra ruta', 'Grupo Cibao otra ruta', null, false, false],
+        ] as [$codigo, $empresa, $grupo, $descripcion, $terminal, $inactivo, $ocultar]) {
+            DB::table('centros_de_costo')->insert(['id_centro_costo' => $codigo, 'company_id' => $empresa,
+                'id_grupo' => $grupo, 'descripcion' => $descripcion, 'id_viejo' => $terminal,
+                'inactivo' => $inactivo, 'ocultar' => $ocultar]);
+        }
+        $grupos = $this->get(route('operaciones.distribucion-gastos-ruta'))->assertOk()->viewData('mapeosAgrupados');
+        $cibao = $grupos->firstWhere('ruta_key', 'RUTA CIBAO');
+        $charles = $grupos->firstWhere('ruta_key', 'RUTA CHARLES');
+        $this->assertSame([4059], $cibao['centros_costo_ruta']);
+        $this->assertSame([4059], $cibao['socios'][0]['centros_costo_ruta']);
+        $this->assertSame([5182], $charles['centros_costo_ruta']);
+    }
+
     public function test_apertura_no_asigna_cuentas_por_nombre_si_no_fueron_configuradas(): void
     {
         Cache::forget('cuentas_ruta_empresa:168');
