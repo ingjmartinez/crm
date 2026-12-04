@@ -120,12 +120,13 @@ class CentroCostoRutaFilterTest extends TestCase
             foreach ([
                 ['169', 2650, '148-05 - Ng Ruta Bani 3', 'Administración Baní', null, null, false, false],
                 ['169', 326, '148-05 - Ng Ruta Bani 3', 'Duverge-36 Ltk', '050121', '103-Negosur', false, false],
-                ['169', 7001, '148-05 - Ng Ruta Bani 3', 'Grupo: Agencia', '1234', null, false, false],
-                ['169', 7002, '148-05 - Ng Ruta Bani 3', 'Grupo: Socio', null, '103-Negosur', false, false],
+                ['169', 7001, '148-05 - Ng Ruta Bani 3', 'Agencia', '1234', null, false, false],
+                ['169', 7002, '148-05 - Ng Ruta Bani 3', 'Aybar-40', null, '103-Negosur', false, false],
                 ['169', 7003, '148-05 - Ng Ruta Bani 3', 'Ruta Inactiva', null, null, true, false],
                 ['169', 7004, '148-05 - Ng Ruta Bani 3', 'Ruta Oculta', null, null, false, true],
                 ['168', 7005, '148-Otra empresa', 'Ruta Bani 03', null, null, false, false],
                 ['168', 4059, '153-05 - Gj Ruta Cibao', 'Grupo Cibao (waner)', null, null, false, false],
+                ['168', 1099, '66-05 - Gj Ruta San Isidro', 'Grupo: San Isidro Brayan', null, '65-Consorcio De Bancas Joselito', false, false],
             ] as [$empresa, $id, $ruta, $descripcion, $terminal, $socio, $inactivo, $oculto]) {
                 CentroDeCosto::query()->create(['company_id' => $empresa, 'id_centro_costo' => $id, 'id_grupo' => $ruta,
                     'descripcion' => $descripcion, 'id_viejo' => $terminal, 'id_sub_grupo' => $socio, 'inactivo' => $inactivo, 'ocultar' => $oculto]);
@@ -135,6 +136,7 @@ class CentroCostoRutaFilterTest extends TestCase
             $this->assertSame([2650], $registros->firstWhere('IdCentroCosto', 2650)['CentrosCostoRuta']);
             $this->assertSame([7005], $registros->firstWhere('IdCentroCosto', 7005)['CentrosCostoRuta']);
             $this->assertSame([4059], $registros->firstWhere('IdCentroCosto', 4059)['CentrosCostoRuta']);
+            $this->assertSame([1099], $registros->firstWhere('IdCentroCosto', 1099)['CentrosCostoRuta']);
         } finally {
             Schema::dropIfExists('centro_costo_cuenta_rutas');
             Schema::dropIfExists('centros_de_costo');
@@ -149,7 +151,22 @@ class CentroCostoRutaFilterTest extends TestCase
         $this->assertTrue((new CentroDeCosto([...$datos, 'id_grupo' => '148-Nombre modificado']))->esCentroGeneralRuta());
         foreach ([['id_grupo' => null], ['id_grupo' => 'Sin ruta'], ['id_grupo' => '0-Sin ruta'],
             ['id_viejo' => '123'], ['id_sub_grupo' => '103-Socio'], ['inactivo' => true], ['ocultar' => true]] as $cambio) {
-            $this->assertFalse((new CentroDeCosto([...$datos, 'descripcion' => 'Grupo: Ruta Bani 03', ...$cambio]))->esCentroGeneralRuta());
+            $this->assertFalse((new CentroDeCosto([...$datos, ...$cambio]))->esCentroGeneralRuta());
+        }
+    }
+
+    public function test_previously_recognized_group_centers_remain_visible_with_partner_or_terminal_fields(): void
+    {
+        foreach ([['descripcion' => 'Grupo: San Isidro Brayan', 'id_sub_grupo' => '65-Consorcio', 'id_viejo' => null],
+            ['descripcion' => 'Grupo: Ruta Distrito 2 Euris', 'id_sub_grupo' => '65-Consorcio', 'id_viejo' => '001101'],
+            ['descripcion' => 'Grupo Cibao (waner)', 'id_sub_grupo' => '65-Consorcio', 'id_viejo' => null]] as $datos) {
+            $centro = new CentroDeCosto([...$datos, 'id_grupo' => '68-Ruta', 'inactivo' => false, 'ocultar' => false]);
+            $this->assertTrue($centro->esCentroGeneralRuta());
+            $centro->inactivo = true;
+            $this->assertFalse($centro->esCentroGeneralRuta());
+            $centro->inactivo = false;
+            $centro->ocultar = true;
+            $this->assertFalse($centro->esCentroGeneralRuta());
         }
     }
 

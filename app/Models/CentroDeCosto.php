@@ -70,6 +70,11 @@ class CentroDeCosto extends Model
             return false;
         }
         $rutaId = CentroCostoCuentaRuta::claveRuta($this->id_grupo);
+        $descripcion = mb_strtoupper(ltrim((string) $this->descripcion));
+        if ($rutaId !== '' && (str_starts_with($descripcion, 'GRUPO:')
+            || (str_starts_with($descripcion, 'GRUPO ') && trim((string) $this->id_viejo) === ''))) {
+            return true;
+        }
 
         return ctype_digit($rutaId) && (int) $rutaId > 0
             && trim((string) $this->id_viejo) === ''

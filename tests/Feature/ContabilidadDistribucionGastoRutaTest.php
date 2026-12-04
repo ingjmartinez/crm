@@ -523,8 +523,8 @@ JS;
         DB::table('centros_de_costo')->insert([
             [
                 'id_centro_costo' => 1101, 'company_id' => '168-Consorcio Joselito Srl',
-                'id_grupo' => '68-05 - Gj Ruta 02 - Distrito', 'id_sub_grupo' => null,
-                'id_viejo' => null, 'descripcion' => 'Grupo: Ruta Distrito 2 Euris',
+                'id_grupo' => '68-05 - Gj Ruta 02 - Distrito', 'id_sub_grupo' => '65-Consorcio De Bancas Joselito',
+                'id_viejo' => '001101', 'descripcion' => 'Grupo: Ruta Distrito 2 Euris',
                 'inactivo' => false, 'ocultar' => false,
             ],
             [
