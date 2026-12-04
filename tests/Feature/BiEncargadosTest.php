@@ -46,6 +46,12 @@ class BiEncargadosTest extends TestCase
             $table->date('fecha');
             $table->integer('registros');
         });
+        Schema::create('asistencias_bet', function (Blueprint $table): void {
+            $table->id('asistencia_id');
+            $table->date('fecha');
+            $table->string('agencia_id');
+            $table->dateTime('primer_login')->nullable();
+        });
         $this->mock(ControlHorario::class)->shouldReceive('consultar')->andReturn([])->byDefault();
         $this->mock(\App\Services\Bi\PrecalculoEncargados::class)->shouldReceive('reporte')
             ->andReturnUsing(fn (array $filtros, \App\Services\Bi\RendimientoEncargados $rendimiento): array => $rendimiento->consultar($filtros));
@@ -77,7 +83,7 @@ class BiEncargadosTest extends TestCase
             ->assertJsonMissingPath('encargados.0.ventas.recargas')
             ->assertJsonPath('encargados.0.total', 400)
             ->assertJsonPath('encargados.0.minimos.tradicional.porcentaje', null)
-            ->assertJsonPath('encargados.0.horarios.porcentaje', null);
+            ->assertJsonPath('encargados.0.horarios.porcentaje', 0);
     }
 
     public function test_minimum_sales_evaluate_each_terminal_day_and_exclude_days_without_data(): void
@@ -135,24 +141,24 @@ class BiEncargadosTest extends TestCase
             ->assertJsonPath('encargados.0.terminales.0.minimos.tradicional.diasIncumplidos', 0);
     }
 
-    public function test_schedule_metrics_only_evaluate_complete_records_with_configured_schedules(): void
+    public function test_schedule_metrics_count_terminals_and_first_punch_without_requiring_exit_or_configured_schedule(): void
     {
         $this->encargado();
-        $this->mock(ControlHorario::class)->shouldReceive('consultar')->once()->withArgs(fn (array $filters): bool => $filters['empresa'] === 'A' && $filters['ruta'] === 'R1' && ! isset($filters['zona'])
-        )->andReturn([
-            ['terminal' => '12', 'horario_tipo' => 'terminal', 'minutos_entrada' => -5, 'minutos_salida' => 0],
-            ['terminal' => '12', 'horario_tipo' => 'empleado', 'minutos_entrada' => 10, 'minutos_salida' => -15],
-            ['terminal' => '12', 'horario_tipo' => 'general', 'minutos_entrada' => 0, 'minutos_salida' => 0],
-            ['terminal' => '12', 'horario_tipo' => 'terminal', 'minutos_entrada' => 0, 'minutos_salida' => null],
-            ['terminal' => '99', 'horario_tipo' => 'terminal', 'minutos_entrada' => 0, 'minutos_salida' => 0],
+        DB::table('asistencias_bet')->insert([
+            ['fecha' => '2026-11-26', 'agencia_id' => '00012', 'primer_login' => '2026-11-26 07:15:00'],
+            ['fecha' => '2026-11-26', 'agencia_id' => '12', 'primer_login' => '2026-11-26 09:00:00'],
+            ['fecha' => '2026-11-26', 'agencia_id' => '13', 'primer_login' => '2026-11-26 07:15:01'],
+            ['fecha' => '2026-11-26', 'agencia_id' => '15', 'primer_login' => '2026-11-26 06:00:00'],
         ]);
-        $this->getJson($this->url(['empresa' => 'A', 'ruta' => 'R1']))->assertOk()
-            ->assertJsonPath('encargados.0.horarios.evaluados', 2)
+        $this->getJson($this->url())->assertOk()
+            ->assertJsonPath('encargados.0.horarios.evaluados', 3)
             ->assertJsonPath('encargados.0.horarios.cumplen', 1)
-            ->assertJsonPath('encargados.0.horarios.porcentaje', 50)
+            ->assertJsonPath('encargados.0.horarios.porcentaje', 33.3)
             ->assertJsonPath('encargados.0.horarios.tardanzas', 1)
-            ->assertJsonPath('encargados.0.horarios.cierresAnticipados', 1)
-            ->assertJsonPath('encargados.0.horarios.sinHorario', 1);
+            ->assertJsonPath('encargados.0.horarios.sinPonche', 1)
+            ->assertJsonPath('encargados.0.horarios.detalle.0.entrada', '2026-11-26 07:15:00')
+            ->assertJsonPath('encargados.0.horarios.detalle.1.estado', 'tarde')
+            ->assertJsonPath('encargados.0.horarios.detalle.2.estado', 'sin_ponche');
     }
 
     public function test_empty_scope_and_today_only_do_not_query_operational_data(): void
@@ -171,27 +177,18 @@ class BiEncargadosTest extends TestCase
         $segundo = ZonaEncargado::factory()->create(['empleado_id' => 2]);
         $primero->agencias()->detach(2);
         $segundo->agencias()->sync([2]);
-        $this->mock(ControlHorario::class)->shouldReceive('consultar')->once()
-            ->withArgs(fn (array $filtros): bool => $filtros['terminales'] === ['13'])
-            ->andReturn([]);
+        DB::table('asistencias_bet')->insert(['fecha' => '2026-11-26', 'agencia_id' => '12', 'primer_login' => '2026-11-26 06:30:00']);
         $this->getJson($this->url(['encargado_id' => $segundo->id]))->assertOk()
             ->assertJsonCount(1, 'encargados')->assertJsonPath('encargados.0.id', $segundo->id)
-            ->assertJsonCount(1, 'encargados.0.terminales');
+            ->assertJsonCount(1, 'encargados.0.terminales')->assertJsonPath('encargados.0.horarios.evaluados', 1)
+            ->assertJsonPath('encargados.0.horarios.cumplen', 0)->assertJsonPath('encargados.0.horarios.sinPonche', 1);
         $this->getJson($this->url(['encargado_id' => 99999]))->assertUnprocessable()->assertJsonValidationErrors('encargado_id');
     }
 
     public function test_full_month_processes_one_day_at_a_time_without_accumulating_attendance_records(): void
     {
         $encargado = $this->encargado();
-        $dias = [];
-        $this->mock(ControlHorario::class)->shouldReceive('consultar')->times(31)
-            ->andReturnUsing(function (array $filtros) use (&$dias): array {
-                $this->assertSame($filtros['desde'], $filtros['hasta']);
-                $this->assertSame(['12'], $filtros['terminales']);
-                $dias[] = $filtros['desde'];
-
-                return [['terminal' => '12', 'horario_tipo' => 'terminal', 'minutos_entrada' => -5, 'minutos_salida' => 0]];
-            });
+        DB::table('asistencias_bet')->insert(['fecha' => '2026-10-31', 'agencia_id' => '12', 'primer_login' => '2026-10-31 06:59:00']);
         $this->venta('12', '1', 'tradicional', 100, '2026-10-01');
         $this->venta('12', '1', 'tradicional', 200, '2026-10-31');
         $rangosVentas = [];
@@ -203,9 +200,9 @@ class BiEncargadosTest extends TestCase
         $this->getJson($this->url(['desde' => '2026-10-01', 'hasta' => '2026-10-31',
             'encargado_id' => $encargado->id, 'empresa' => 'A', 'ruta' => 'R1',
         ]))->assertOk()->assertJsonPath('encargados.0.ventas.tradicional', 300)
-            ->assertJsonPath('encargados.0.horarios.evaluados', 31)
-            ->assertJsonPath('encargados.0.horarios.cumplen', 31);
-        $this->assertCount(31, array_unique($dias));
+            ->assertJsonPath('encargados.0.horarios.evaluados', 1)
+            ->assertJsonPath('encargados.0.horarios.cumplen', 1)
+            ->assertJsonPath('encargados.0.horarios.fecha', '2026-10-31');
         $this->assertCount(31, $rangosVentas);
         foreach ($rangosVentas as [$inicio, $fin]) {
             $this->assertSame(1, (int) CarbonImmutable::parse($inicio)->diffInDays(CarbonImmutable::parse($fin)));
@@ -224,6 +221,50 @@ class BiEncargadosTest extends TestCase
         $route = Route::getRoutes()->getByName('bi.encargados');
         $this->assertContains(\App\Http\Middleware\EnsureViewPermission::class, $route->gatherMiddleware());
         $this->withMiddleware()->get($this->url())->assertRedirect(route('login'));
+    }
+
+    public function test_opening_classification_handles_early_boundary_late_missing_and_duplicate_punches(): void
+    {
+        $terminales = [];
+        foreach (range(1, 6) as $id) {
+            $terminales[] = ['id' => $id, 'terminal' => (string) $id, 'nombre' => 'Agencia '.$id];
+        }
+        foreach ([1 => '06:40:00', 2 => '07:00:00', 3 => '07:15:00', 4 => '07:15:01', 5 => '13:00:00'] as $terminal => $hora) {
+            DB::table('asistencias_bet')->insert(['fecha' => '2026-11-26', 'agencia_id' => (string) $terminal, 'primer_login' => '2026-11-26 '.$hora]);
+        }
+        DB::table('asistencias_bet')->insert(['fecha' => '2026-11-26', 'agencia_id' => '0001', 'primer_login' => '2026-11-26 09:00:00']);
+        DB::table('asistencias_bet')->insert(['fecha' => '2026-11-26', 'agencia_id' => '6', 'primer_login' => '2026-11-25 06:00:00']);
+        $reporte = app(\App\Services\Bi\AperturaTerminalesEncargados::class)->consultar(CarbonImmutable::parse('2026-11-26'), [...$terminales, $terminales[0]]);
+        $this->assertSame(6, $reporte['evaluados']);
+        $this->assertSame(3, $reporte['cumplen']);
+        $this->assertSame(2, $reporte['tardanzas']);
+        $this->assertSame(1, $reporte['sinPonche']);
+        $this->assertEquals(50, $reporte['porcentaje']);
+        $this->assertSame('2026-11-26 06:40:00', $reporte['detalle'][0]['entrada']);
+    }
+
+    public function test_absent_attendance_source_is_not_classified_as_missing_punches(): void
+    {
+        Schema::drop('asistencias_bet');
+        $reporte = app(\App\Services\Bi\AperturaTerminalesEncargados::class)->consultar(CarbonImmutable::today(), [['id' => 1, 'terminal' => '12', 'nombre' => 'Agencia']]);
+        $this->assertFalse($reporte['disponible']);
+        $this->assertSame(0, $reporte['sinPonche']);
+        $this->assertNull($reporte['porcentaje']);
+        $this->assertSame('sin_datos', $reporte['detalle'][0]['estado']);
+    }
+
+    public function test_today_ignores_future_and_wrong_day_entries_and_marks_results_provisional(): void
+    {
+        DB::table('asistencias_bet')->insert([
+            ['fecha' => '2026-11-27', 'agencia_id' => '12', 'primer_login' => '2026-11-27 13:00:00'],
+            ['fecha' => '2026-11-27', 'agencia_id' => '13', 'primer_login' => '2026-11-26 06:50:00'],
+        ]);
+        $reporte = app(\App\Services\Bi\AperturaTerminalesEncargados::class)->consultar(CarbonImmutable::today(), [
+            ['terminal' => '12', 'nombre' => 'Futuro'], ['terminal' => '13', 'nombre' => 'Día equivocado'],
+        ]);
+        $this->assertTrue($reporte['parcial']);
+        $this->assertSame(2, $reporte['sinPonche']);
+        $this->assertSame(0, $reporte['tardanzas']);
     }
 
     private function encargado(): ZonaEncargado

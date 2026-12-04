@@ -427,6 +427,41 @@ class IncidenciasTerminalesTest extends TestCase
         $this->assertNull($datos['resumen']['dias'][2]['ventas']);
     }
 
+    public function test_pdf_includes_daily_opening_counts_and_late_and_missing_punch_details(): void
+    {
+        Schema::create('asistencias_bet', function (Blueprint $table): void {
+            $table->id('asistencia_id');
+            $table->date('fecha');
+            $table->string('agencia_id');
+            $table->dateTime('primer_login')->nullable();
+        });
+        $tercera = Agencia::query()->create(['terminal' => '14', 'empresa' => 'Grupo Joselito', 'sistema' => 'LOTOBET', 'nombre_agencia' => 'Sin ponche', 'estatus' => 1]);
+        $this->zona->agencias()->attach([2, $tercera->id]);
+        DB::table('asistencias_bet')->insert([
+            ['fecha' => '2026-12-02', 'agencia_id' => '00012', 'primer_login' => '2026-12-02 07:15:00'],
+            ['fecha' => '2026-12-02', 'agencia_id' => '13', 'primer_login' => '2026-12-02 07:15:01'],
+        ]);
+        $this->lectura(12, 0);
+        app(SeguimientoSemanalEncargados::class)->capturar();
+        $datos = app(\App\Services\Bi\ReporteIncidenciasEncargado::class)->consultar($this->encargado, $this->zona->id, CarbonImmutable::today());
+        $this->assertTrue($datos['horarios'][0]['sinAsignacion']);
+        $this->assertSame(3, $datos['horarios'][2]['evaluados']);
+        $this->assertSame(1, $datos['horarios'][2]['cumplen']);
+        $this->assertSame(1, $datos['horarios'][2]['tardanzas']);
+        $this->assertSame(1, $datos['horarios'][2]['sinPonche']);
+        $html = view('bi.incidencias-encargado-pdf', $datos)->render();
+        $this->assertStringContainsString('Rendimiento de horarios', $html);
+        $this->assertStringContainsString('07:15:01', $html);
+        $this->assertStringContainsString('Sin ponche registrado', $html);
+        $this->assertStringContainsString('Sin captura histórica de asignaciones', $html);
+        $this->zona->agencias()->detach();
+        $datos = app(\App\Services\Bi\ReporteIncidenciasEncargado::class)->consultar($this->encargado, $this->zona->id, CarbonImmutable::today(), 'ceros_sin_incidencia');
+        $this->assertSame(3, $datos['horarios'][2]['evaluados']);
+        $pdf = $this->actingAs($this->encargado)->get(route('bi.incidencias.pdf', ['encargado_id' => $this->zona->id, 'contenido' => 'ceros_sin_incidencia']));
+        $pdf->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        file_put_contents(storage_path('framework/testing/incidencias-horarios-review.pdf'), $pdf->getContent());
+    }
+
     public function test_new_migration_is_reversible_and_permission_seeding_is_repeatable(): void
     {
         $this->seed(IncidenciasTerminalesSeeder::class);

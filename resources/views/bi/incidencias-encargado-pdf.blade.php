@@ -21,6 +21,7 @@
         .value { font-size: 17px; font-weight: bold; color: #008eac; }
         .right { text-align: right; }
         .danger { color: #c03e44; }
+        .warning { color: #b45309; }
         .page { page-break-before: always; }
         .case-head { background: #f2f5fa; padding: 9px; }
         .case { page-break-inside: avoid; }
@@ -72,6 +73,29 @@
 @if($contenido !== 'completo')
 <p class="note">Solo se muestran las agencias con venta cero en la última captura de cada día que cumplen la condición elegida. Hoy es parcial; una fecha sin captura no se interpreta como venta cero. Los casos rechazados no justifican agencias.</p>
 @endif
+<h2>Rendimiento de horarios</h2>
+<p class="muted">Una evaluación por terminal y día. Cumple con primer ponche registrado hasta las 7:15 a. m., inclusive. No se exige salida ni horario configurado. Hoy es provisional. Fuente: asistencias LotoBet registradas en el sistema.
+@if($contenido !== 'completo') Solo se incluyen las agencias en cero que cumplen el filtro de este PDF.@endif</p>
+<table><thead><tr><th>Fecha</th><th>Terminales evaluadas</th><th>Cumplen hasta 7:15</th><th>Cumplimiento</th><th>Después de 7:15</th><th>Sin ponche</th></tr></thead><tbody>
+@foreach($horarios as $horario)
+<tr><td>{{ $horario['fecha'] }}</td>
+@if($horario['sinAsignacion'] ?? false)<td colspan="5">Sin captura histórica de asignaciones para evaluar este día.</td>
+@else<td>{{ $horario['evaluados'] }}</td><td>{{ $horario['disponible'] ? $horario['cumplen'] : 'Sin datos' }}</td><td>{{ $horario['porcentaje'] === null ? '—' : $horario['porcentaje'].'%' }}</td>
+<td class="warning">{{ $horario['disponible'] ? $horario['tardanzas'] : 'Sin datos' }}</td><td class="danger">{{ $horario['disponible'] ? $horario['sinPonche'] : 'Sin datos' }}</td>@endif</tr>
+@endforeach
+</tbody></table>
+<table><thead><tr><th>Fecha</th><th>Terminal</th><th style="width:30%">Agencia</th><th>Primer ponche</th><th>Atención requerida</th></tr></thead><tbody>
+@php($alertasHorario = 0)
+@foreach($horarios as $horario)
+@foreach($horario['detalle'] ?? [] as $terminal)
+@if(in_array($terminal['estado'], ['tarde', 'sin_ponche'], true))
+@php($alertasHorario++)
+<tr class="{{ $terminal['estado'] === 'tarde' ? 'warning' : 'danger' }}"><td>{{ $horario['fecha'] }}</td><td>{{ $terminal['terminal'] }}</td><td>{{ $terminal['nombre'] ?? '' }}</td><td>{{ $terminal['entrada'] ? substr($terminal['entrada'], 11) : 'Sin ponche' }}</td><td>{{ $terminal['estado'] === 'tarde' ? 'Entrada después de 7:15 a. m.' : 'Sin ponche registrado' }}</td></tr>
+@endif
+@endforeach
+@endforeach
+@if(!$alertasHorario)<tr><td colspan="5">No hay alertas de horarios en las terminales con información evaluable.</td></tr>@endif
+</tbody></table>
 <h2>Agencias sin ventas por día</h2>
 <p class="muted">«Con incidencia» incluye reportes pendientes de validar que se solapan con ese día. Los casos rechazados no se usan como justificación. El estado mostrado es el actual.</p>
 <table><thead><tr><th style="width:16%">Fecha / hora</th><th style="width:12%">Terminal</th><th style="width:30%">Agencia</th><th>Incidencias asociadas</th></tr></thead><tbody>

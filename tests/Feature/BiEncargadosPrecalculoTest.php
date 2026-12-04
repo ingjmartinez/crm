@@ -196,7 +196,7 @@ class BiEncargadosPrecalculoTest extends TestCase
             ->assertJsonPath('encargados.0.minimos.tradicional.metaPeriodo', 14000)
             ->assertJsonPath('encargados.0.minimos.tradicional.diasCumplidos', 1)
             ->assertJsonPath('encargados.0.minimos.tradicional.diasIncumplidos', 1);
-        $this->assertFalse(collect($consultas)->contains(fn (string $sql): bool => str_contains($sql, 'vt_usuarios_bet') || str_contains($sql, 'asistencias_bet')));
+        $this->assertFalse(collect($consultas)->contains(fn (string $sql): bool => str_contains($sql, 'vt_usuarios_bet')));
         Queue::assertNothingPushed();
     }
 

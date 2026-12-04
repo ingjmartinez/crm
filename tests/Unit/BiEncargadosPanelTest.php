@@ -7,6 +7,39 @@ use Symfony\Component\Process\Process;
 
 class BiEncargadosPanelTest extends TestCase
 {
+    public function test_schedule_table_displays_terminal_counts_date_and_colored_missing_and_late_punch_details(): void
+    {
+        $script = <<<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createSSRApp} from 'vue';
+import {renderToString} from '@vue/server-renderer';
+const source=readFileSync(process.argv[1],'utf8');
+const heading=source.indexOf('<h2>RENDIMIENTO DE HORARIOS</h2>');
+const start=source.lastIndexOf('<section',heading),end=source.indexOf('</section>',heading)+10;
+const template=source.slice(start,end);
+const horarios={fecha:'2026-12-04',parcial:true,disponible:true,evaluados:3,cumplen:1,porcentaje:33.3,tardanzas:1,sinPonche:1,detalle:[
+{terminal:'12',nombre:'A tiempo',entrada:'2026-12-04 07:15:00',estado:'cumple'},
+{terminal:'13',nombre:'Tarde',entrada:'2026-12-04 07:15:01',estado:'tarde'},
+{terminal:'14',nombre:'Sin entrada',entrada:null,estado:'sin_ponche'}]};
+const state={filas:[{id:1,nombre:'Ana',horarios}],porcentaje:valor=>valor===null?'Sin evaluar':valor+'%'};
+const html=await renderToString(createSSRApp({template,setup:()=>state}));
+assert.ok(html.includes('Terminales evaluadas'));
+assert.ok(html.includes('2026-12-04 · En curso'));
+assert.ok(html.includes('33.3%'));
+assert.match(html, /class="horario-tarde"[^>]*>1</);
+assert.match(html, /class="horario-sin-ponche"[^>]*>1</);
+assert.ok(html.includes('07:15:01 · Tardanza'));
+assert.ok(html.includes('Sin ponche'));
+assert.ok(!html.includes('Salidas anticipadas'));
+horarios.disponible=false;horarios.porcentaje=null;
+assert.ok((await renderToString(createSSRApp({template,setup:()=>state}))).includes('Sin datos'));
+JS;
+        $process = new Process(['node', '--input-type=module', '-e', $script, dirname(__DIR__, 2).'/resources/js/bi/pages/Bi/EncargadosPanel.vue']);
+        $process->run();
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput().$process->getOutput());
+    }
+
     public function test_live_table_refresh_preserves_data_and_detail_and_does_not_cancel_running_requests(): void
     {
         $script = <<<'JS'

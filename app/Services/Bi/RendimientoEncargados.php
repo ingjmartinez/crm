@@ -24,7 +24,7 @@ class RendimientoEncargados
      */
     private const CATEGORIAS = ['tradicional', 'no_tradicional'];
 
-    public function __construct(private readonly ClasificarVentaBi $clasificador, private readonly ControlHorario $controlHorario) {}
+    public function __construct(private readonly ClasificarVentaBi $clasificador, private readonly AperturaTerminalesEncargados $apertura) {}
 
     /** @param array<string, mixed> $filtros
      * @return array<string, mixed>
@@ -77,12 +77,9 @@ class RendimientoEncargados
             unset($filas);
             $diasConDatos = array_keys($diasConDatos);
             $respuesta['diasConDatos'] = count($diasConDatos);
-            $horarios = $this->horariosPorTerminal($desde, $hasta, $filtros, $terminales);
         } else {
             $ventas = [];
-            $horarios = [];
             $diasConDatos = [];
-            $permitidas = array_fill_keys($terminales, true);
             $ventasTotalesPreparadas = [];
             $estadisticasPreparadas = [];
             $ventasDiariasPreparadas = [];
@@ -118,19 +115,14 @@ class RendimientoEncargados
                         }
                     }
                 }
-                foreach ($precalculado->horarios as $terminal => $indicadores) {
-                    if (! isset($permitidas[$terminal])) {
-                        continue;
-                    }
-                    foreach ($indicadores as $indicador => $cantidad) {
-                        $horarios[$terminal][$indicador] = ($horarios[$terminal][$indicador] ?? 0) + $cantidad;
-                    }
-                }
             }
             $respuesta['diasConDatos'] = count($diasConDatos);
         }
         $respuesta['diasParciales'] = $diasParciales;
         $respuesta['diasSinDatos'] = max(0, $diasEsperados - count($diasConDatos) - $diasParciales);
+        $aperturas = $this->apertura->consultar($hasta, $agencias->map(fn (Agencia $agencia): array => [
+            'id' => $agencia->id, 'terminal' => $agencia->terminal, 'nombre' => $agencia->nombre_agencia ?: $agencia->agencia,
+        ]));
 
         foreach ($encargados as $encargado) {
             $detalle = [];
@@ -139,11 +131,6 @@ class RendimientoEncargados
             $brechas = array_fill_keys(self::CATEGORIAS, 0.0);
             $ventasDiariasEncargado = $precalculados === null ? array_fill_keys(self::CATEGORIAS, []) : $ventasDiariasPreparadas[$encargado->id];
             $agenciasIncumplidas = array_fill_keys(self::CATEGORIAS, 0);
-            $evaluadosHorario = 0;
-            $cumplenHorario = 0;
-            $tardanzas = 0;
-            $cierresAnticipados = 0;
-            $sinHorario = 0;
             $terminalesEncargado = $encargado->agencias->unique(fn (Agencia $agencia): string => $this->terminal($agencia->terminal));
             foreach ($terminalesEncargado as $agencia) {
                 $terminal = $this->terminal($agencia->terminal);
@@ -175,11 +162,6 @@ class RendimientoEncargados
                         $brechas[$categoria] += $estadisticasPreparadas[$terminal][$categoria]['brecha'] ?? 0;
                     }
                 }
-                $evaluadosHorario += $horarios[$terminal]['evaluados'] ?? 0;
-                $cumplenHorario += $horarios[$terminal]['cumplen'] ?? 0;
-                $tardanzas += $horarios[$terminal]['tardanzas'] ?? 0;
-                $cierresAnticipados += $horarios[$terminal]['cierresAnticipados'] ?? 0;
-                $sinHorario += $horarios[$terminal]['sinHorario'] ?? 0;
                 $detalle[] = ['id' => $agencia->id, 'terminal' => (string) $agencia->terminal, 'nombre' => $agencia->nombre_agencia ?: $agencia->agencia,
                     'empresa' => $agencia->empresa, 'ventas' => $ventaTerminal, 'total' => array_sum($ventaTerminal), 'minimos' => $minimosTerminal];
             }
@@ -197,9 +179,9 @@ class RendimientoEncargados
             }
             $respuesta['encargados'][] = ['id' => $encargado->id, 'nombre' => trim($encargado->nombre.' '.$encargado->apellido),
                 'terminales' => $detalle, 'ventas' => $totales, 'total' => array_sum($totales), 'minimos' => $indicadoresMinimos,
-                'horarios' => ['evaluados' => $evaluadosHorario, 'cumplen' => $cumplenHorario,
-                    'porcentaje' => $evaluadosHorario ? round($cumplenHorario / $evaluadosHorario * 100, 1) : null,
-                    'tardanzas' => $tardanzas, 'cierresAnticipados' => $cierresAnticipados, 'sinHorario' => $sinHorario]];
+                'horarios' => $this->apertura->resumir($hasta, collect($aperturas['detalle'])
+                    ->filter(fn (array $fila): bool => $terminalesEncargado->contains(fn (Agencia $agencia): bool => $this->terminal($agencia->terminal) === $this->terminal($fila['terminal'])))
+                    ->values()->all(), $aperturas['disponible'])];
         }
 
         return $respuesta;
@@ -233,46 +215,6 @@ class RendimientoEncargados
             'faltante' => $metaPeriodo === null ? null : round(max(0, $metaPeriodo - $venta), 2),
             'avanceMeta' => $metaPeriodo !== null && $metaPeriodo > 0 ? round($venta / $metaPeriodo * 100, 1) : null,
         ];
-    }
-
-    /** @param array<string, mixed> $filtros
-     * @param  array<int, string>  $terminales
-     * @return array<string, array<string, int>>
-     */
-    private function horariosPorTerminal(CarbonImmutable $desde, CarbonImmutable $hasta, array $filtros, array $terminales): array
-    {
-        $resumen = [];
-        $permitidas = array_fill_keys($terminales, true);
-        for ($dia = $desde; $dia->lessThanOrEqualTo($hasta); $dia = $dia->addDay()) {
-            $registros = $this->controlHorario->consultar([
-                'desde' => $dia->toDateString(), 'hasta' => $dia->toDateString(), 'sistema' => 'lotobet',
-                'empresa' => $filtros['empresa'] ?? null, 'ruta' => $filtros['ruta'] ?? null,
-                'terminales' => $terminales, 'solo_configurados' => true, 'entrada' => '00:00', 'salida' => '23:59',
-            ]);
-            foreach ($registros as $registro) {
-                $terminal = $this->terminal($registro['terminal']);
-                if (! isset($permitidas[$terminal])) {
-                    continue;
-                }
-                $resumen[$terminal] ??= ['evaluados' => 0, 'cumplen' => 0, 'tardanzas' => 0, 'cierresAnticipados' => 0, 'sinHorario' => 0];
-                if (($registro['horario_tipo'] ?? 'general') === 'general') {
-                    $resumen[$terminal]['sinHorario']++;
-
-                    continue;
-                }
-                $entrada = $registro['minutos_entrada'];
-                $salida = $registro['minutos_salida'];
-                if ($entrada === null || $salida === null) {
-                    continue;
-                }
-                $resumen[$terminal]['evaluados']++;
-                $resumen[$terminal]['cumplen'] += $entrada <= 0 && $salida >= 0 ? 1 : 0;
-                $resumen[$terminal]['tardanzas'] += $entrada > 0 ? 1 : 0;
-                $resumen[$terminal]['cierresAnticipados'] += $salida < 0 ? 1 : 0;
-            }
-        }
-
-        return $resumen;
     }
 
     private function terminal(mixed $terminal): string

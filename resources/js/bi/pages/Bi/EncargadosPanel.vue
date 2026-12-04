@@ -294,10 +294,17 @@ onUnmounted(() => { consulta?.abort(); consulta = null; clearTimeout(reintento);
             <section class="bi-panel bi-table-panel">
                 <div class="bi-title"><h2>RENDIMIENTO DE HORARIOS</h2></div>
                 <div class="bi-table-scroll"><table>
-                    <thead><tr><th>Encargado</th><th>Registros evaluados</th><th>Cumplen horario</th><th>Cumplimiento</th><th>Tardanzas</th><th>Salidas anticipadas</th><th>Registros sin horario</th></tr></thead>
-                    <tbody><tr v-for="fila in filas" :key="fila.id"><td>{{ fila.nombre }}</td><td>{{ fila.horarios.evaluados }}</td><td>{{ fila.horarios.cumplen }}</td><td>{{ porcentaje(fila.horarios.porcentaje) }}</td><td>{{ fila.horarios.tardanzas }}</td><td>{{ fila.horarios.cierresAnticipados }}</td><td>{{ fila.horarios.sinHorario }}</td></tr></tbody>
+                    <thead><tr><th>Encargado / fecha</th><th>Terminales evaluadas</th><th>Cumplen hasta 7:15 a. m.</th><th>Cumplimiento</th><th>Después de 7:15 a. m.</th><th>Sin ponche</th><th>Detalle de terminales</th></tr></thead>
+                    <tbody><tr v-for="fila in filas" :key="fila.id">
+                        <td>{{ fila.nombre }}<small class="bi-caption" style="display:block">{{ fila.horarios.fecha }}{{ fila.horarios.parcial ? ' · En curso' : '' }}</small></td>
+                        <td>{{ fila.horarios.evaluados }}</td><td>{{ fila.horarios.disponible ? fila.horarios.cumplen : 'Sin datos' }}</td><td>{{ porcentaje(fila.horarios.porcentaje) }}</td>
+                        <td class="horario-tarde">{{ fila.horarios.disponible ? fila.horarios.tardanzas : 'Sin datos' }}</td><td class="horario-sin-ponche">{{ fila.horarios.disponible ? fila.horarios.sinPonche : 'Sin datos' }}</td>
+                        <td><details><summary>Ver terminales</summary><ul class="horario-detalle"><li v-for="terminal in fila.horarios.detalle" :key="terminal.terminal" :class="{'horario-tarde': terminal.estado === 'tarde', 'horario-sin-ponche': terminal.estado === 'sin_ponche'}">
+                            <strong>{{ terminal.terminal }}</strong> · {{ terminal.nombre }} · {{ terminal.entrada ? terminal.entrada.slice(11) : (terminal.estado === 'sin_datos' ? 'Sin datos de asistencias' : 'Sin ponche') }}{{ terminal.estado === 'tarde' ? ' · Tardanza' : terminal.estado === 'cumple' ? ' · Cumple' : '' }}
+                        </li></ul></details></td>
+                    </tr></tbody>
                 </table></div>
-                <p class="bi-caption">Se evalúan registros con entrada, salida y horario configurado. Los horarios sin configurar quedan sin evaluar. Se utilizan las asignaciones actuales de agencias y encargados.</p>
+                <p class="bi-caption">Se evalúa una vez cada terminal activa asignada, en la fecha final del filtro. Cumple si su primer ponche registrado es hasta las 7:15 a. m., inclusive; no requiere salida ni horario configurado. Naranja: entrada tardía. Rojo: sin ponche registrado. Hoy es provisional. Se utilizan las asignaciones actuales.</p>
             </section>
         </template>
         <DetalleAgenciaEncargado v-if="detalleSeleccionado" :url="detalleUrl" :agencia="detalleSeleccionado" :desde="desde" :hasta="hasta" :empresa="empresa" :ruta="ruta" @cerrar="detalleSeleccionado = null" />
@@ -305,6 +312,9 @@ onUnmounted(() => { consulta?.abort(); consulta = null; clearTimeout(reintento);
 </template>
 
 <style scoped>
+.horario-tarde { color: #b45309; font-weight: 700; }
+.horario-sin-ponche { color: #dc2626; font-weight: 700; }
+.horario-detalle { min-width: 270px; max-height: 240px; overflow-y: auto; padding-left: 18px; }
 .bi-encargados { display: grid; gap: 20px; }
 .encargados-meta-modal { width: min(760px, calc(100vw - 40px)); max-height: 85vh; box-sizing: border-box; overflow: auto; border: 1px solid #d9e6ef; border-radius: 16px; padding: 24px; color: inherit; box-shadow: 0 24px 70px #142b4a30; }
 .encargados-meta-modal::backdrop { background: #142b4a80; }

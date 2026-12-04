@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 class ReporteIncidenciasEncargado
 {
-    public function __construct(private AccesoIncidencias $acceso, private SeguimientoSemanalEncargados $seguimiento) {}
+    public function __construct(private AccesoIncidencias $acceso, private SeguimientoSemanalEncargados $seguimiento, private AperturaTerminalesEncargados $apertura) {}
 
     /** @return array<string, mixed> */
     public function consultar(User $usuario, int $encargadoId, CarbonImmutable $semana, string $contenido = 'completo'): array
@@ -51,6 +51,16 @@ class ReporteIncidenciasEncargado
             }
         }
 
+        $horarios = [];
+        foreach ($resumen['dias'] as $dia) {
+            $fecha = CarbonImmutable::parse($dia['fecha']);
+            $asignadas = $capturas->get($dia['fecha'])?->terminales;
+            if ($asignadas === null && $fecha->isToday() && $encargado) {
+                $asignadas = $encargado->agencias()->lotobet()->where('estatus', 1)->whereNotNull('terminal')->where('terminal', '<>', '')->get()
+                    ->map(fn ($agencia): array => ['id' => $agencia->id, 'terminal' => $agencia->terminal, 'nombre' => $agencia->nombre_agencia ?: $agencia->agencia])->all();
+            }
+            $horarios[] = $asignadas === null ? ['fecha' => $dia['fecha'], 'sinAsignacion' => true] : $this->apertura->consultar($fecha, $asignadas);
+        }
         if ($contenido !== 'completo') {
             $ceros = array_values(array_filter($ceros, fn (array $fila): bool => match ($contenido) {
                 'ceros_con_incidencia' => $fila['casos']->isNotEmpty(),
@@ -61,9 +71,17 @@ class ReporteIncidenciasEncargado
             $agencias = array_intersect_key($agencias, array_flip($idsAgencias));
             $idsCasos = collect($ceros)->flatMap(fn (array $fila) => $fila['casos']->pluck('id'))->unique();
             $casos = $casos->whereIn('id', $idsCasos)->values();
+            $horarios = collect($horarios)->map(function (array $dia) use ($ceros): array {
+                if ($dia['sinAsignacion'] ?? false) {
+                    return $dia;
+                }
+                $ids = collect($ceros)->where('fecha', $dia['fecha'])->pluck('id');
+
+                return $this->apertura->resumir(CarbonImmutable::parse($dia['fecha']), collect($dia['detalle'])->whereIn('id', $ids)->values()->all(), $dia['disponible']);
+            })->all();
         }
 
-        return compact('nombre', 'resumen', 'casos', 'agencias', 'ceros', 'capturas', 'inicio', 'fin', 'contenido') + [
+        return compact('nombre', 'resumen', 'casos', 'agencias', 'ceros', 'capturas', 'inicio', 'fin', 'contenido', 'horarios') + [
             'tituloContenido' => match ($contenido) {
                 'ceros' => 'Agencias con venta cero',
                 'ceros_con_incidencia' => 'Agencias con venta cero e incidencia',
