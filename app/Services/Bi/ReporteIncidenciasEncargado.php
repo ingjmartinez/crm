@@ -13,7 +13,7 @@ class ReporteIncidenciasEncargado
     public function __construct(private AccesoIncidencias $acceso, private SeguimientoSemanalEncargados $seguimiento) {}
 
     /** @return array<string, mixed> */
-    public function consultar(User $usuario, int $encargadoId, CarbonImmutable $semana): array
+    public function consultar(User $usuario, int $encargadoId, CarbonImmutable $semana, string $contenido = 'completo'): array
     {
         $inicio = $semana->startOfWeek();
         $fin = $inicio->endOfWeek()->min(CarbonImmutable::now());
@@ -51,7 +51,25 @@ class ReporteIncidenciasEncargado
             }
         }
 
-        return compact('nombre', 'resumen', 'casos', 'agencias', 'ceros', 'capturas', 'inicio', 'fin') + [
+        if ($contenido !== 'completo') {
+            $ceros = array_values(array_filter($ceros, fn (array $fila): bool => match ($contenido) {
+                'ceros_con_incidencia' => $fila['casos']->isNotEmpty(),
+                'ceros_sin_incidencia' => $fila['casos']->isEmpty(),
+                default => true,
+            }));
+            $idsAgencias = array_column($ceros, 'id');
+            $agencias = array_intersect_key($agencias, array_flip($idsAgencias));
+            $idsCasos = collect($ceros)->flatMap(fn (array $fila) => $fila['casos']->pluck('id'))->unique();
+            $casos = $casos->whereIn('id', $idsCasos)->values();
+        }
+
+        return compact('nombre', 'resumen', 'casos', 'agencias', 'ceros', 'capturas', 'inicio', 'fin', 'contenido') + [
+            'tituloContenido' => match ($contenido) {
+                'ceros' => 'Agencias con venta cero',
+                'ceros_con_incidencia' => 'Agencias con venta cero e incidencia',
+                'ceros_sin_incidencia' => 'Agencias con venta cero sin incidencia',
+                default => 'Reporte completo',
+            },
             'generado' => CarbonImmutable::now(), 'usuario' => $usuario->name,
             'ventasCapturadas' => round($capturas->sum('ventas'), 2),
             'motivos' => IncidenciaTerminal::MOTIVOS, 'estados' => IncidenciaTerminal::ESTADOS,

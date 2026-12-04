@@ -8,6 +8,7 @@ const props = defineProps({ incidencias: Object, seleccionado: Object, encargado
     indiceUrl: String, crearUrl: String, vincularUrl: String, biUrl: String, abrirReporte: Boolean, pdfUrl: String });
 const filtros = ref({ ...props.filtros });
 const reporteEnEdicion = ref(false);
+const contenidoPdf = ref('completo');
 const seguimiento = useForm({ estado: 'comentario', nota: '' });
 
 const moneda = valor => valor === null ? 'Sin captura' : new Intl.NumberFormat('es-DO', {style:'currency', currency:'DOP',maximumFractionDigits:0}).format(valor);
@@ -17,7 +18,7 @@ const maxVenta = computed(() => Math.max(1, ...props.reporte.dias.map(dia => dia
 const maxCeros = computed(() => Math.max(1, ...props.reporte.dias.map(dia => dia.sinVentas ?? 0)));
 const descargaPdf = computed(() => {
     const encargado = props.filtros.encargado_id || (props.encargados.length === 1 ? props.encargados[0].id : null);
-    return encargado && props.pdfUrl ? props.pdfUrl + '?' + new URLSearchParams({encargado_id: encargado, semana: props.filtros.semana}) : null;
+    return encargado && props.pdfUrl ? props.pdfUrl + '?' + new URLSearchParams({encargado_id: encargado, semana: props.filtros.semana, contenido: contenidoPdf.value}) : null;
 });
 function filtrar() { router.get(props.indiceUrl, filtros.value, {preserveState:true, preserveScroll:true}); }
 function abrir(caso) { router.get(props.indiceUrl, {...filtros.value, caso:caso.id}, {preserveState:true,preserveScroll:true}); }
@@ -56,9 +57,16 @@ onUnmounted(() => window.clearInterval(temporizador));
     </details>
     <div v-if="!encargados.length" class="alert alert-warning">Su cuenta todavía no tiene un encargado vinculado. Solicite la vinculación al superadministrador.</div>
     <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
+        <label for="contenido-pdf" class="mb-0">Contenido del PDF</label>
+        <select id="contenido-pdf" v-model="contenidoPdf" class="form-select w-auto">
+            <option value="completo">Reporte completo</option>
+            <option value="ceros">Solo agencias con venta cero</option>
+            <option value="ceros_con_incidencia">En cero con incidencia</option>
+            <option value="ceros_sin_incidencia">En cero sin incidencia</option>
+        </select>
         <a v-if="descargaPdf" :href="descargaPdf" class="btn btn-outline-primary">Descargar PDF del encargado</a>
         <span v-else class="text-muted small">Seleccione un encargado y pulse Consultar para descargar su PDF.</span>
-        <small v-if="descargaPdf" class="text-muted">Semana consultada completa, con todos los estados de incidencias.</small>
+        <small v-if="descargaPdf" class="text-muted">Semana consultada. Las opciones en cero generan un PDF resumido por día.</small>
     </div>
     <details class="inc-resumen" :open="permisos.gestionar"><summary class="card card-body mb-3">Ver reporte semanal</summary>
     <div class="row g-3 mb-4">

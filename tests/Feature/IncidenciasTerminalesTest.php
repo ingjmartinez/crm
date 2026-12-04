@@ -371,6 +371,44 @@ class IncidenciasTerminalesTest extends TestCase
         $this->assertStringContainsString('Sin capturas para evaluar agencias sin ventas.', view('bi.incidencias-encargado-pdf', $datos)->render());
     }
 
+    public function test_compact_pdf_filters_zero_sales_by_incident_on_each_day_and_omits_long_sections(): void
+    {
+        $this->crear();
+        foreach (['2026-12-01', '2026-12-02'] as $fecha) {
+            BiEncargadoSeguimientoDia::query()->create(['fecha' => $fecha, 'hora' => 12, 'encargado_id' => $this->zona->id,
+                'encargado_nombre' => 'Encargado', 'terminales' => [
+                    ['id' => 1, 'terminal' => '0012', 'nombre' => 'Con reporte hoy', 'venta' => 0],
+                    ['id' => 2, 'terminal' => '13', 'nombre' => 'Sin reporte', 'venta' => 0],
+                    ['id' => 3, 'terminal' => '14', 'nombre' => 'Con ventas', 'venta' => 100],
+                ], 'ventas' => 100, 'sin_ventas' => 2, 'capturado_en' => $fecha.' 12:00:00']);
+        }
+        $servicio = app(\App\Services\Bi\ReporteIncidenciasEncargado::class);
+        $con = $servicio->consultar($this->encargado, $this->zona->id, CarbonImmutable::today(), 'ceros_con_incidencia');
+        $this->assertCount(1, $con['ceros']);
+        $this->assertSame('2026-12-02', $con['ceros'][0]['fecha']);
+        $this->assertSame('0012', $con['ceros'][0]['terminal']);
+        $sin = $servicio->consultar($this->encargado, $this->zona->id, CarbonImmutable::today(), 'ceros_sin_incidencia');
+        $this->assertCount(3, $sin['ceros']);
+        $this->assertTrue(collect($sin['ceros'])->every(fn ($fila): bool => $fila['casos']->isEmpty()));
+        $this->assertCount(0, $sin['casos']);
+        $todos = $servicio->consultar($this->encargado, $this->zona->id, CarbonImmutable::today(), 'ceros');
+        $this->assertCount(4, $todos['ceros']);
+        $this->assertArrayNotHasKey(3, $todos['agencias']);
+        $html = view('bi.incidencias-encargado-pdf', $con)->render();
+        $this->assertStringContainsString('Agencias con venta cero e incidencia', $html);
+        $this->assertStringNotContainsString('Detalle y seguimiento de incidencias', $html);
+        $this->assertStringNotContainsString('Ventas por agencia', $html);
+        $this->assertStringNotContainsString('Con ventas', $html);
+        $this->assertStringNotContainsString('Sin reporte', $html);
+        $response = $this->actingAs($this->encargado)->get(route('bi.incidencias.pdf', ['encargado_id' => $this->zona->id, 'contenido' => 'ceros_con_incidencia']));
+        $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        file_put_contents(storage_path('framework/testing/incidencias-compacto-review.pdf'), $response->getContent());
+        $this->getJson(route('bi.incidencias.pdf', ['encargado_id' => $this->zona->id, 'contenido' => 'invalido']))->assertUnprocessable()->assertJsonValidationErrors('contenido');
+        IncidenciaTerminal::query()->update(['estado' => 'rechazada', 'cerrada_en' => now(), 'abierta' => null]);
+        $rechazadas = $servicio->consultar($this->encargado, $this->zona->id, CarbonImmutable::today(), 'ceros_con_incidencia');
+        $this->assertEmpty($rechazadas['ceros']);
+    }
+
     public function test_pdf_preserves_daily_assignments_and_sums_the_latest_capture_per_day(): void
     {
         foreach ([['2026-11-30', 10, 50], ['2026-11-30', 22, 200], ['2026-12-01', 22, 300]] as [$fecha, $hora, $venta]) {

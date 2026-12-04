@@ -88,7 +88,7 @@ class IncidenciaTerminalController extends Controller
     {
         $filtros = $request->validated();
         $semana = CarbonImmutable::parse($filtros['semana'] ?? today()->toDateString())->startOfWeek();
-        $datos = $reporte->consultar($request->user(), (int) $filtros['encargado_id'], $semana);
+        $datos = $reporte->consultar($request->user(), (int) $filtros['encargado_id'], $semana, $filtros['contenido'] ?? 'completo');
 
         return Pdf::loadView('bi.incidencias-encargado-pdf', $datos)->setPaper('a4', 'landscape')
             ->download('incidencias-encargado-'.$filtros['encargado_id'].'-'.$semana->toDateString().'.pdf');

@@ -32,7 +32,9 @@
 <div class="footer">BI · Seguimiento por encargado · {{ $nombre }} · Generado {{ $generado->format('d/m/Y H:i') }}</div>
 <h1>Reporte semanal del encargado</h1>
 <h3>{{ $nombre }}</h3>
+<p><strong>{{ $tituloContenido }}</strong></p>
 <p>{{ $inicio->format('d/m/Y') }} al {{ $fin->format('d/m/Y') }} · Generado por {{ $usuario }} · {{ $generado->format('d/m/Y H:i') }}</p>
+@if($contenido === 'completo')
 <table class="stats"><tr>
     <td>Ventas capturadas acumuladas<br><span class="value">{{ $dinero($ventasCapturadas) }}</span></td>
     <td>Agencias con captura histórica<br><span class="value">{{ count($agencias) }}</span></td>
@@ -66,14 +68,19 @@
 @forelse($agencias as $agencia)<tr><td>{{ $agencia['terminal'] }}</td><td>{{ $agencia['nombre'] }}</td><td>{{ $dinero($agencia['ventas']) }}</td><td>{{ $agencia['dias'] }}</td><td>{{ $agencia['ceros'] }}</td></tr>
 @empty<tr><td colspan="5">Sin capturas históricas de agencias en este período.</td></tr>@endforelse
 </tbody></table>
+@endif
+@if($contenido !== 'completo')
+<p class="note">Solo se muestran las agencias con venta cero en la última captura de cada día que cumplen la condición elegida. Hoy es parcial; una fecha sin captura no se interpreta como venta cero. Los casos rechazados no justifican agencias.</p>
+@endif
 <h2>Agencias sin ventas por día</h2>
 <p class="muted">«Con incidencia» incluye reportes pendientes de validar que se solapan con ese día. Los casos rechazados no se usan como justificación. El estado mostrado es el actual.</p>
 <table><thead><tr><th style="width:16%">Fecha / hora</th><th style="width:12%">Terminal</th><th style="width:30%">Agencia</th><th>Incidencias asociadas</th></tr></thead><tbody>
 @forelse($ceros as $cero)<tr><td>{{ $cero['fecha'] }} · {{ $cero['hora'] }}:00</td><td>{{ $cero['terminal'] }}</td><td>{{ $cero['nombre'] ?? '' }}</td><td>
 @forelse($cero['casos'] as $caso)#{{ $caso->id }} · {{ $motivos[$caso->motivo] ?? $caso->motivo }} · {{ $estados[$caso->estado] ?? $caso->estado }}<br>
 @empty<span class="danger">Sin incidencia registrada</span>@endforelse</td></tr>
-@empty<tr><td colspan="4">{{ $capturas->isEmpty() ? 'Sin capturas para evaluar agencias sin ventas.' : 'No hay agencias en cero en las capturas disponibles.' }}</td></tr>@endforelse
+@empty<tr><td colspan="4">{{ $capturas->isEmpty() ? 'Sin capturas para evaluar agencias sin ventas.' : 'No hay agencias en cero que cumplan la condición seleccionada.' }}</td></tr>@endforelse
 </tbody></table>
+@if($contenido === 'completo')
 <h2 class="page">Detalle y seguimiento de incidencias</h2>
 <p class="muted">Todos los estados, sin paginación. Incluye casos anteriores que afectaron esta semana. Estado actual y seguimiento hasta la fecha de generación; los movimientos posteriores al período se identifican por su fecha.</p>
 @forelse($casos as $caso)
@@ -89,5 +96,6 @@
 </tbody></table>
 </div>
 @empty<p>No hay incidencias que afecten el período seleccionado.</p>@endforelse
+@endif
 </body>
 </html>

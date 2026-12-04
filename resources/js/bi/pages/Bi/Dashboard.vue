@@ -799,7 +799,7 @@ function recalcularVentas() {
                             <p v-if="encargado.terminalesSinVentas === null" class="bi-caption" role="status">Esperando captura de ventas.</p>
                             <details v-else-if="encargado.terminalesSinVentas.length">
                                 <summary>{{ formatNumber(encargado.terminalesSinVentas.length) }} con ventas en cero</summary>
-                                <ul><li v-for="terminal in encargado.terminalesSinVentas" :key="terminal.terminal"><b>{{ terminal.terminal }}</b> · {{ terminal.nombre }} <span>{{ formatDop(0) }}</span><a v-if="incidenciasUrl" :href="incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? `${incidenciasUrl}?caso=${incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0'][0].id}` : `${incidenciasUrl}?terminal=${encodeURIComponent(terminal.terminal)}&reportar=1`">{{ incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? 'Incidencia reportada' : 'Reportar incidencia' }}</a></li></ul>
+                                <ul><li v-for="terminal in encargado.terminalesSinVentas" :key="terminal.terminal"><b>{{ terminal.terminal }}</b> · {{ terminal.nombre }} <span>{{ formatDop(0) }}</span><a v-if="incidenciasUrl" :class="incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? 'bi-incidencia-reportada' : 'bi-incidencia-pendiente'" :href="incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? `${incidenciasUrl}?caso=${incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0'][0].id}` : `${incidenciasUrl}?terminal=${encodeURIComponent(terminal.terminal)}&reportar=1`">{{ incidenciasActivas[String(terminal.terminal).replace(/^0+/, '') || '0']?.length ? 'Incidencia reportada' : 'Reportar incidencia' }}</a></li></ul>
                             </details>
                             <p v-else class="bi-caption">{{ encargado.cantidadTerminales ? 'Todas tienen ventas hoy.' : 'Sin terminales asignadas para estos filtros.' }}</p>
                         </article>
@@ -1080,6 +1080,8 @@ function recalcularVentas() {
 .bi-sales-type-ring::before { content: ''; position: absolute; inset: 8px; background: white; border-radius: 50%; }
 .bi-sales-type-ring b { position: relative; color: #1e293b; }
 @media (max-width: 760px) { .bi-sales-types-grid { grid-template-columns: 1fr; } }
+.bi-encargados-terminales a.bi-incidencia-reportada { color: #b45309; font-weight: 700; }
+.bi-encargados-terminales a.bi-incidencia-pendiente { color: #dc2626; font-weight: 700; }
 </style>
 
 
